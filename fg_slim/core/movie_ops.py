@@ -96,6 +96,15 @@ def get_ggst_mp4_bytes() -> bytes:
 
 
 @lru_cache(maxsize=1)
+def get_sfv_wmv_bytes() -> bytes:
+    """The black clip that is known to work in Street Fighter V."""
+    found = _find_stub("sfv.wmv")
+    if not found:
+        raise RuntimeError("stub/sfv.wmv is missing")
+    return found.read_bytes()
+
+
+@lru_cache(maxsize=1)
 def get_silent_ogg_bytes() -> bytes:
     """A fifth of a second of silence, from the bundled stub/stub.ogg."""
     found = _find_stub("stub.ogg")

@@ -39,6 +39,7 @@ pub fn wording(game_id: &str, opt: &SlimOption) -> Wording {
         ("usf4", "movies_opening") => ("Opening, credits and logo videos", "They show a black screen instead."),
         ("tekken7", "movies_ui") => ("Opening and bowling videos", "They won't play. The menus keep their videos."),
         ("tekken7", "music_smaller") => ("Smaller music files", "Every song stays, stored a little less exactly. Hard to hear a difference."),
+        ("sfv", "music_off") => ("Background music", "The game plays without music. Turn music off in the game's options too."),
         (_, "music_off") => ("Background music", "The game plays without music, including during fights. Voices and sound effects stay."),
         ("tekken7", "movies_story") => ("Story videos", "Story mode won't play properly."),
         ("tekken8", "movies_story") => ("Story videos", "Story mode won't play properly."),
@@ -51,7 +52,12 @@ pub fn wording(game_id: &str, opt: &SlimOption) -> Wording {
         ("sc6", "movies") => ("Story and promo videos", "They show a black screen instead."),
         ("bbtag" | "uni2", "movies") => ("Opening video", "It shows a black screen instead."),
         ("mbtl", "movies") => ("Opening and ending videos", "They show a black screen instead."),
-        ("sfv", "movies") => ("Story and ending videos", "They show a black screen instead."),
+        ("sfv", "movies") => ("Opening videos", "They show a black screen instead."),
+        ("sfv", "story") => ("Story and arcade scenes", "Character stories, A Shadow Falls and arcade mode lose their pictures and sound, and may not play."),
+        ("sfv", "shop") => ("Shop previews", "The shop still opens, without voice samples and item pictures."),
+        ("sfv", "gallery") => ("Gallery art and music", "Full-size gallery pictures won't show, and the gallery and credits go silent."),
+        ("sfv", "alt_costumes") => ("Alternate costumes", "Everyone keeps their default costume and its colors. Opponents in a removed costume show up in the default one."),
+        ("sfv", "other_stages") => ("Every stage except Training", "The other stages disappear from the stage select."),
         (_, "movies") => ("Story and opening videos", "They show a black screen instead."),
 
         // Story and gallery extras
@@ -81,7 +87,10 @@ pub fn wording(game_id: &str, opt: &SlimOption) -> Wording {
         (_, "compact") => ("Pack files tighter", "Nothing is removed and the game looks and sounds the same."),
         ("bbtag", "compress_voices") => ("Smaller voice files", "Every line stays, stored the way the game stores its music. Hard to hear a difference."),
 
+        ("sfv", "shaders") => ("Unused DirectX 10 files", "The game never loads these, and looks the same without them."),
+
         // Picture quality
+        ("sfv", "mipdrop_chara_512") => ("Extra-low-detail fighters", "Goes further than lower-detail fighters. Rough in close-ups."),
         ("tekken7", "textures_1024") => ("Lower-detail textures", "Fighters and stages look a little softer in close-ups."),
         (_, "mipdrop_textures") => ("Lower-detail textures", "Fighters and stages look softer, mostly on a 4K screen."),
         (_, "ui_optional") => ("Journal, glossary and help pictures", "Some menu pages will have blank pictures."),
@@ -118,7 +127,7 @@ fn lowers_quality_of(opt_id: &str) -> Option<&'static str> {
     match opt_id {
         "resize_ui" | "resize_ui_bc1" => Some("menu pictures"),
         "mipdrop_stages" | "stages" => Some("stages"),
-        "mipdrop_chara" | "fighters" => Some("fighters"),
+        "mipdrop_chara" | "mipdrop_chara_512" | "fighters" => Some("fighters"),
         "mipdrop_textures" | "optional_textures" | "textures_1024" => Some("fighters and stages"),
         _ => None,
     }

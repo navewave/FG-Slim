@@ -97,21 +97,21 @@ fn topics(game_id: &str, opt_id: &str) -> &'static [Topic] {
         ("ggst", "tier_5") => &[Music],
         ("cotw", "movies") => &[Story, MoveClips],
         ("mbtl", "story_voices") => &[Story, Extras],
-        ("bbtag" | "uni2", "movies") => &[Extras],
+        ("bbtag" | "uni2" | "sfv", "movies") => &[Extras],
         ("tekken7", "movies_ui") => &[Story, SideModes, Extras],
         (_, "grand_bruise" | "figure" | "wt_music" | "wt_chars" | "avatar") => &[SideModes],
         (_, "story_gallery_art") => &[Story, Extras],
         (_, "story" | "story_arcade" | "story_art" | "story_voices" | "story_cutins") => &[Story],
         (_, "story_demos" | "movies" | "movies_story" | "movies_episodes") => &[Story],
         (_, "gallery" | "gallery_art" | "gallery_museum" | "movies_gallery") => &[Extras],
-        (_, "movies_opening" | "sound_extras" | "digital_extras") => &[Extras],
+        (_, "movies_opening" | "sound_extras" | "digital_extras" | "shop") => &[Extras],
         (_, "old_music" | "endcards" | "ui_optional") => &[Extras],
         (_, "movies_cmd") => &[MoveClips],
         (_, "partner_navi" | "music_off") => &[Music],
         (_, "unused_langs" | "l10n") => &[Language],
         (_, "resize_ui" | "resize_ui_bc1" | "stages" | "fighters") => &[Detail],
         (_, "mipdrop_stages" | "mipdrop_chara" | "mipdrop_textures" | "textures_1024") => &[Detail],
-        (_, "optional_textures") => &[Detail],
+        (_, "optional_textures" | "mipdrop_chara_512") => &[Detail],
         (_, id) if is_eng_voice(id) || is_jpn_voice(id) => &[Voices],
         _ => &[],
     }
@@ -236,6 +236,13 @@ mod tests {
     /// Every option of every game: (game, option, recommended).
     const ALL: &[(&str, &str, bool)] = &[
         ("sfv", "movies", true),
+        ("sfv", "story", true),
+        ("sfv", "gallery", true),
+        ("sfv", "shop", true),
+        ("sfv", "mipdrop_stages", true),
+        ("sfv", "mipdrop_chara", false),
+        ("sfv", "mipdrop_chara_512", false),
+        ("sfv", "music_off", false),
         ("ggst", "tier_1", true),
         ("ggst", "tier_2", true),
         ("ggst", "tier_3", true),
@@ -357,6 +364,16 @@ mod tests {
         // Free savings still happen.
         assert!(keep.removes("usf4", &opt("compact", true)));
         assert!(keep.removes("samsho", &opt("debug_pdbs", true)));
+        assert!(keep.removes("sfv", &opt("shaders", true)));
+    }
+
+    /// Costumes and stages only go when they are picked by hand.
+    #[test]
+    fn answers_never_remove_costumes_or_stages() {
+        let drop = answered([1, 1, 1, 1, 1, 1, 0, 2]);
+        for id in ["alt_costumes", "other_stages"] {
+            assert!(!drop.removes("sfv", &opt(id, false)), "{id}");
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 | Game | AppID | Engine | Orig Size | Slimmed Size | Saved | Training Mode Verified | Notes |
 |---|---:|---|---:|---:|---:|---|---|
-| Street Fighter V | 310950 | UE4 | — | — | — | Reference | Loose `.wmv` movie stubbing + `SFV-Slim` |
+| Street Fighter V | 310950 | UE4.8 Pak v3 (AES) | 48.87 GB | 13.18 GB | 35.69 GB (-73.0%) | Reference | `SFV-Slim` is built in since Dec 23 (`games/sfv.py`, `core/ue48_assets.py`, `core/bcscale.py`). The size was measured on an install trimmed by `SFV-Slim` itself with the same cuts: story, gallery, shop, movies and music removed, DirectX 10 shaders stripped, fighter and stage textures at 512 px, every costume and stage kept. Output is identical to `SFV-Slim` on 11,451 texture cuts and 5,202 materials; undo byte-identical on copied archives. Not run on a full stock install or started in the game yet. Optional, by hand only: alternate costumes (about 3.3 GB after the other cuts) and all stages but Training (about 4.6 GB). Unlike `SFV-Slim`, alternate costumes go for everyone or no one |
 | Guilty Gear -Strive- | 1384160 | UE4.25 Pak v9 | 32.09 GB | ~9.89 GB | ~22.2 GB | Reference | `GGST-Slim` is built in since Dec 23 (`core/pak_v9.py`, `core/ue425_textures.py`): output byte-identical to it on a sample archive. Not run on a full install yet |
 | Granblue Fantasy Versus: Rising | 2157560 | UE4.27 Pak v11 | 23.53 GB | 9.60 GB | 13.93 GB | Verified (Online Match) | Requires `-fileopenlog` |
 | Ultra Street Fighter IV | 45760 | MT Framework | 16.40 GB | 7.95 GB | 8.45 GB | **PASS** | Stubbed `.wmv` movies and their `.wma` soundtracks (3.58 GB) + lossless Windows LZX packing of `.emb/.ema/.emo/.bac/.emm`; optional ENG/JPN `.csb` voices (0.08 GB) |
@@ -43,5 +43,5 @@ Measured Dec 23, 2026 on the installed copies (read only, nothing changed). "By 
 | BlazBlue Centralfiction | 0.45 GB | name | `data/Sound/BGM` |
 | Melty Blood: Type Lumina | 0.18 GB | name | `Bgm/*.ogg` in `data007.bin` |
 | Under Night In-Birth II | 0.17 GB | name | 51 loose Ogg files in `d/` |
-| Street Fighter V | ~0 | name | Already removed by `SFV-Slim` tier 7 |
+| Street Fighter V | ~0 | name | Already removed here by `SFV-Slim` tier 7; about 4.5 GB on a stock install (`SFV-Slim` README). Option exists (`music_off`) |
 | Tekken 8 | not measured | - | Not installed |

@@ -91,7 +91,7 @@ class Pak:
                 raise ValueError(f"UE4 pak magic not found in {path.name}")
             self.version, self.index_offset, size = struct.unpack_from("<IQQ", tail, at + 4)
             digest = tail[at + 24 : at + 44]
-            self.encrypted = bool(tail[at - 1])
+            self.encrypted = self.version >= 4 and bool(tail[at - 1])
             self._guid = tail[at - 17 : at - 1] if self.version >= 7 else b""
             f.seek(self.index_offset)
             index = f.read(size)
@@ -138,6 +138,20 @@ class Pak:
             raise ValueError(f"{e.path} has the wrong size")
         return data
 
+    def read_start(self, f, e: Entry) -> bytes:
+        """The first 64 KB of a file, or its first block if it is compressed."""
+        if e.cm:
+            base = e.off if self.version >= 5 else 0
+            s, t = (n + base for n in e.blocks[0])
+        else:
+            s = e.off + e.header_size
+            t = s + min(e.csz, BLOCK)
+        f.seek(s)
+        raw = f.read(_up16(t - s) if e.flags & 1 else t - s)
+        if e.flags & 1:
+            raw = self._decrypt(raw)[: t - s]
+        return zlib.decompress(raw) if e.cm else raw
+
     def _pack(self, path: str, data: bytes, encrypt: bool) -> Tuple[Entry, bytes]:
         """An entry at offset 0 (blocks counted from there) and its stored bytes."""
         flags = int(encrypt)
@@ -150,7 +164,8 @@ class Pak:
                 parts[n] = self._encrypt(p) if encrypt else p
                 pos += len(parts[n])
             body = b"".join(parts)
-            csz = sum(t - s for s, t in blocks)
+            # The oldest archives (Street Fighter V) count the encryption's padding as well.
+            csz = len(body) if self.version < 4 else sum(t - s for s, t in blocks)
             cbs = min(len(data), BLOCK)
             return Entry(path, 0, csz, len(data), 1, hashlib.sha1(body).digest(), tuple(blocks), flags, cbs), body
         body = self._encrypt(data) if encrypt else data
