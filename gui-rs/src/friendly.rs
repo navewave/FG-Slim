@@ -38,6 +38,8 @@ pub fn wording(game_id: &str, opt: &SlimOption) -> Wording {
         ("usf4", "movies_story") => ("Character intro and ending videos", "They show a black screen instead."),
         ("usf4", "movies_opening") => ("Opening, credits and logo videos", "They show a black screen instead."),
         ("tekken7", "movies_ui") => ("Opening and bowling videos", "They won't play. The menus keep their videos."),
+        ("tekken7", "music_smaller") => ("Smaller music files", "Every song stays, stored a little less exactly. Hard to hear a difference."),
+        (_, "music_off") => ("Background music", "The game plays without music, including during fights. Voices and sound effects stay."),
         ("tekken7", "movies_story") => ("Story videos", "Story mode won't play properly."),
         ("tekken8", "movies_story") => ("Story videos", "Story mode won't play properly."),
         ("tekken8", "movies_episodes") => ("Character episode endings", "Each fighter's ending video won't play."),
@@ -80,6 +82,7 @@ pub fn wording(game_id: &str, opt: &SlimOption) -> Wording {
         ("bbtag", "compress_voices") => ("Smaller voice files", "Every line stays, stored the way the game stores its music. Hard to hear a difference."),
 
         // Picture quality
+        ("tekken7", "textures_1024") => ("Lower-detail textures", "Fighters and stages look a little softer in close-ups."),
         (_, "mipdrop_textures") => ("Lower-detail textures", "Fighters and stages look softer, mostly on a 4K screen."),
         (_, "ui_optional") => ("Journal, glossary and help pictures", "Some menu pages will have blank pictures."),
         (_, "resize_ui") => ("Smaller menu pictures", "Menu art is stored at half size. Slightly softer on a 4K screen."),
@@ -116,7 +119,7 @@ fn lowers_quality_of(opt_id: &str) -> Option<&'static str> {
         "resize_ui" | "resize_ui_bc1" => Some("menu pictures"),
         "mipdrop_stages" | "stages" => Some("stages"),
         "mipdrop_chara" | "fighters" => Some("fighters"),
-        "mipdrop_textures" | "optional_textures" => Some("fighters and stages"),
+        "mipdrop_textures" | "optional_textures" | "textures_1024" => Some("fighters and stages"),
         _ => None,
     }
 }
@@ -146,7 +149,7 @@ fn mid_sentence(title: &str) -> String {
 /// One or two sentences on what happens to a game.
 pub fn summary<'a>(game_id: &str, picked: impl Iterator<Item = &'a SlimOption>) -> String {
     let (mut gone, mut softer) = (Vec::new(), Vec::<String>::new());
-    let (mut packed, mut voices) = (false, false);
+    let (mut packed, mut voices, mut music) = (false, false, false);
     for o in picked {
         if o.id == "compact" {
             packed = true;
@@ -154,6 +157,10 @@ pub fn summary<'a>(game_id: &str, picked: impl Iterator<Item = &'a SlimOption>) 
         }
         if o.id == "compress_voices" {
             voices = true;
+            continue;
+        }
+        if o.id == "music_smaller" {
+            music = true;
             continue;
         }
         match lowers_quality_of(&o.id) {
@@ -176,6 +183,9 @@ pub fn summary<'a>(game_id: &str, picked: impl Iterator<Item = &'a SlimOption>) 
     }
     if voices {
         out.push("Stores battle voices in a smaller format.".to_string());
+    }
+    if music {
+        out.push("Stores music in less space.".to_string());
     }
     if packed {
         out.push("Packs the remaining files tighter, with no change to the game.".to_string());

@@ -8,6 +8,8 @@ Supports:
   - Freeing files in the base paks that the _P patch paks replace (~7.8 GB).
   - Windows' lossless LZX compression of the paks, which store everything uncompressed.
   - Optional 1024 px limit for character and stage textures, trimmed in place.
+  - Rounding the uncompressed music so that LZX compression halves it, or silencing all music.
+    The bank that lists the songs is encrypted, so songs keep their format, length and timing.
   - Optional stubbing of non-essential UI movies (Opening.usm, Bowling_10pin.usm,
     Story.usm; keeps MainMenuCS*, CharacterSelect_loop, StageSelect_* intact).
   - Full reversible backup & restore in _fg_slim_backup/.
@@ -16,12 +18,13 @@ Supports:
 from __future__ import annotations
 
 import hashlib
+import os
 import struct
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from fg_slim.core import compact, sparse, ue4_textures
+from fg_slim.core import compact, pcm, sparse, ue4_textures
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.steam import dir_size_bytes, file_size_on_disk, require_space_for
 
@@ -193,8 +196,149 @@ def _textures_saving(todo: Dict[Path, List[int]]) -> int:
     return total
 
 
+class _Song(NamedTuple):
+    codec: int
+    channels: int
+    data_at: int  # within the .wem
+    data_size: int
+    packets_at: int  # Vorbis only: where the audio packets start, within the data
+
+
+_PCM, _ADPCM, _VORBIS = 0xFFFE, 2, 0xFFFF
+_SAMPLE = 64 * 1024
+
+
+def _parse_song(head: bytes, size: int) -> Optional[_Song]:
+    """A stereo or surround .wem, from its first bytes; None for anything else."""
+    if head[:4] != b"RIFF" or head[8:16] != b"WAVEfmt ":
+        return None
+    fmt_size, codec, channels = struct.unpack_from("<IHH", head, 16)
+    at = 20 + fmt_size
+    while at + 8 <= len(head) and head[at : at + 4] != b"data":
+        at += 8 + struct.unpack_from("<I", head, at + 4)[0]
+    if at + 8 > len(head) or channels < 2 or codec not in (_PCM, _ADPCM, _VORBIS):
+        return None
+    bits = struct.unpack_from("<H", head, 34)[0]
+    data_size = min(struct.unpack_from("<I", head, at + 4)[0], size - at - 8)
+    if codec == _PCM and bits != 16:
+        return None
+    packets_at = struct.unpack_from("<I", head, 20 + 44)[0] if codec == _VORBIS and fmt_size == 66 else 0
+    if codec == _VORBIS and not 0 < packets_at < data_size:
+        return None
+    return _Song(codec, channels, at + 8, data_size, packets_at)
+
+
+def _sample(f, start: int, song: _Song) -> bytes:
+    """A few pieces of a song, each starting at a block boundary."""
+    size = pcm.BLOCK * 2 * song.channels
+    length = max(1, _SAMPLE // size) * size
+    out = b""
+    for quarter in (1, 2, 3):
+        f.seek(start + song.data_at + song.data_size * quarter // 4 // size * size)
+        out += f.read(min(length, song.data_size))
+    return out
+
+
+def _music(game_dir: Path) -> Dict[str, Dict[Path, List[int]]]:
+    """Songs that can still be made smaller or silenced, as places in `_read_records`.
+
+    Songs only have numbers for names. Every bank except the encrypted music bank can be read, so
+    a stereo or surround recording that none of them mentions belongs to the music.
+    """
+    paks = [p for name in GALLERY_PAKS if (p := _paks_dir(game_dir) / name).is_file()]
+    records = {p: _read_records(p)[0] for p in paks}
+    patched = {r.path for p in paks if p.stem.endswith("_P") for r in records[p]}
+    songs = []
+    banks = []
+    for pak in paks:
+        with open(pak, "rb") as f:
+            for i, r in enumerate(records[pak]):
+                if "/wwiseaudio/" not in r.path or r.compression or (
+                    r.path in patched and not pak.stem.endswith("_P")
+                ):
+                    continue
+                if r.path.endswith(".wem") and r.size > 500_000:
+                    f.seek(r.offset + ENTRY_HEADER)
+                    song = _parse_song(f.read(512), r.size)
+                    if song:
+                        songs.append((pak, i, r, song, _sample(f, r.offset + ENTRY_HEADER, song)))
+                elif r.path.endswith(".bnk"):
+                    banks.append(_bank_objects(f, r))
+    objects = b"\0".join(banks)
+    out: Dict[str, Dict[Path, List[int]]] = {"music_smaller": {}, "music_off": {}, "rounded": {}}
+    for pak, i, r, song, sample in songs:
+        name = r.path.rsplit("/", 1)[-1][:-4]
+        if not name.isdigit() or struct.pack("<I", int(name)) in objects:
+            continue
+        if sample.count(0) < len(sample) * 0.9:
+            out["music_off"].setdefault(pak, []).append(i)
+        if song.codec == _PCM and pcm.available():
+            loud, done = pcm.loud_blocks(sample, song.channels)
+            if loud > 2 * done:
+                out["music_smaller"].setdefault(pak, []).append(i)
+            elif loud:
+                out["rounded"].setdefault(pak, []).append(i)
+    return out
+
+
+def _bank_objects(f, r: "_Record") -> bytes:
+    """The part of a sound bank that says which recordings it plays."""
+    at, end = r.offset + ENTRY_HEADER, r.offset + ENTRY_HEADER + r.size
+    first = True
+    while at + 8 <= end:
+        f.seek(at)
+        kind, size = struct.unpack("<4sI", f.read(8))
+        if first and kind != b"BKHD":
+            return b""
+        if kind == b"HIRC":
+            return f.read(size)
+        first = False
+        at += 8 + size
+    return b""
+
+
+def _smaller_song(wem: bytes) -> Optional[bytes]:
+    song = _parse_song(wem[:512], len(wem))
+    if song is None or song.codec != _PCM:
+        return None
+    end = song.data_at + song.data_size
+    return wem[: song.data_at] + pcm.round_off(wem[song.data_at : end], song.channels) + wem[end:]
+
+
+def _silent_song(wem: bytes) -> Optional[bytes]:
+    """The same song with the same length and timing, and no sound."""
+    song = _parse_song(wem[:512], len(wem))
+    if song is None:
+        return None
+    out = bytearray(wem)
+    pos, end = song.data_at + song.packets_at, song.data_at + song.data_size
+    if song.codec != _VORBIS:
+        out[pos:end] = bytes(end - pos)
+        return bytes(out)
+    while pos + 2 <= end:
+        (size,) = struct.unpack_from("<H", wem, pos)
+        if pos + 2 + size > end:
+            return None  # not laid out as expected
+        if size:
+            # The lowest bit picks a short or long packet. The zeros after it say "no sound".
+            out[pos + 2 : pos + 2 + size] = bytes([wem[pos + 2] & 1]) + bytes(size - 1)
+        pos += 2 + size
+    return bytes(out) if pos == end else None
+
+
 def _shrink_textures(pak: Path, places: List[int], backup: Optional[Path], progress=None) -> int:
-    """Drop the oversized mips of these textures in place; every file keeps its position in the pak."""
+    """Drop the oversized mips of these textures in place."""
+    return _change_files(pak, places, lambda data: ue4_textures.drop_mips(data, TEXTURE_MAX), backup, progress)
+
+
+def _change_files(
+    pak: Path,
+    places: List[int],
+    change: Callable[[bytes], Optional[bytes]],
+    backup: Optional[Path],
+    progress=None,
+) -> int:
+    """Replace files with a version that is no larger; every file keeps its position in the pak."""
     records, idx, idx_off = _read_records(pak)
     index = bytearray(idx)
     ends = [r.offset for r in records[1:]] + [idx_off]
@@ -210,7 +354,7 @@ def _shrink_textures(pak: Path, places: List[int], backup: Optional[Path], progr
         old = original[8 : ENTRY_HEADER - 5]
         if old != idx[r.at + 8 : r.at + 48] or hashlib.sha1(data).digest() != old[20:]:
             return None
-        new = ue4_textures.drop_mips(data, TEXTURE_MAX)
+        new = change(data)
         if new is None:
             return None
         rec = struct.pack("<QQI", len(new), len(new), 0) + hashlib.sha1(new).digest()
@@ -321,6 +465,26 @@ class Tekken7Module(GameModule):
                 )
             )
 
+        music = _music(game_dir)
+        already = sum(
+            records[i].size * (1 - pcm.SIZE_AFTER)
+            for pak, places in music["rounded"].items()
+            for records in [_read_records(pak)[0]]
+            for i in places
+        )
+        for key, label, desc, share in (
+            ("music_smaller", "Shrink Uncompressed Music", "Rounds the uncompressed songs so they pack to half the size; hard to hear", 1 - pcm.SIZE_AFTER),
+            ("music_off", "Silence All Music", "Songs stay in place but play as silence; voices and effects are kept", 1.0),
+        ):
+            sizes = []
+            for pak, places in music[key].items():
+                records = _read_records(pak)[0]
+                sizes += [records[i].size for i in places]
+            if sizes and compact.supported():
+                # Silencing adds to shrinking, so the sizes can be added up.
+                freed = int(sum(sizes) * share - already * (key == "music_off")) - (opts[-1].size_bytes if opts and opts[-1].id == "music_smaller" else 0)
+                opts.append(SlimOption(key, label, desc, key == "music_smaller", freed, len(sizes)))
+
         opts += compact.option(_compact_targets(game_dir), saving)
 
         return ScanResult(
@@ -383,6 +547,28 @@ class Tekken7Module(GameModule):
                 bak = (bdir / pak.relative_to(game_dir)).with_suffix(".pak.ranges") if keep_backup else None
                 sparse.punch(pak, parts, bak)
                 did = True
+
+        music_key = next((k for k in ("music_off", "music_smaller") if k in selected_ids), None)
+        if music_key:
+            change = _silent_song if music_key == "music_off" else _smaller_song
+            verb = "Silencing" if music_key == "music_off" else "Shrinking"
+            with ProcessPoolExecutor(max(1, min(8, (os.cpu_count() or 2) - 2))) as pool:
+                for pak, places in _music(game_dir)[music_key].items():
+                    label = f"{verb} music in {pak.name}"
+                    bak = (bdir / pak.relative_to(game_dir)).with_suffix(".pak.ranges") if keep_backup else None
+                    did |= bool(
+                        _change_files(
+                            pak,
+                            places,
+                            lambda data: pool.submit(change, data).result(),
+                            bak,
+                            progress_cb and (lambda i: progress_cb(i, len(places), label)),
+                        )
+                    )
+                    # This only pays off once the archive is compressed.
+                    if progress_cb:
+                        progress_cb(5, 5, f"Compressing {pak.name}")
+                    compact.compress(pak)
 
         if "textures_1024" in selected_ids:
             for pak, places in _textures(game_dir).items():
