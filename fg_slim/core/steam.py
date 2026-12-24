@@ -1,0 +1,463 @@
+"""Steam library discovery, appmanifest parsing, and install/launch/uninstall helpers."""
+
+from __future__ import annotations
+
+import ctypes
+from ctypes import wintypes
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import winreg
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import BinaryIO, Dict, Iterator, List, Optional, Tuple
+
+STEAM_VDF_CANDIDATES = (
+    Path(r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf"),
+    Path(r"C:\Program Files\Steam\steamapps\libraryfolders.vdf"),
+    Path(r"C:\Games\Steam\steamapps\libraryfolders.vdf"),
+)
+
+
+def _get_registry_steam_vdf() -> Optional[Path]:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+            val, _ = winreg.QueryValueEx(k, "SteamPath")
+            p = Path(val) / "steamapps" / "libraryfolders.vdf"
+            if p.is_file():
+                return p
+    except OSError:
+        pass
+    return None
+
+
+@dataclass
+class InstalledApp:
+    app_id: str
+    name: str
+    install_dir: Path
+    state_flags: int
+    size_on_disk: int
+    build_id: str = ""
+
+
+def get_steam_libraries() -> List[Path]:
+    """Return all Steam `steamapps` folders found via libraryfolders.vdf."""
+    libs: List[Path] = []
+    candidates = list(STEAM_VDF_CANDIDATES)
+    reg_vdf = _get_registry_steam_vdf()
+    if reg_vdf and reg_vdf not in candidates:
+        candidates.insert(0, reg_vdf)
+    for vdf in candidates:
+        if not vdf.is_file():
+            continue
+        txt = vdf.read_text(encoding="utf-8", errors="replace")
+        for m in re.finditer(r'"path"\s+"([^"]+)"', txt):
+            p = Path(m.group(1).replace("\\\\", "\\")) / "steamapps"
+            if p.is_dir() and p not in libs:
+                libs.append(p)
+        if vdf.parent not in libs and vdf.parent.is_dir():
+            libs.append(vdf.parent)
+    return libs
+
+
+def scan_installed_apps() -> Dict[str, InstalledApp]:
+    """Return mapping of app_id -> InstalledApp across all Steam libraries."""
+    apps: Dict[str, InstalledApp] = {}
+    for steamapps in get_steam_libraries():
+        for acf in steamapps.glob("appmanifest_*.acf"):
+            txt = acf.read_text(encoding="utf-8", errors="replace")
+            m_id = re.search(r'"appid"\s+"(\d+)"', txt)
+            m_name = re.search(r'"name"\s+"([^"]+)"', txt)
+            m_dir = re.search(r'"installdir"\s+"([^"]+)"', txt)
+            m_state = re.search(r'"StateFlags"\s+"(\d+)"', txt)
+            m_size = re.search(r'"SizeOnDisk"\s+"(\d+)"', txt)
+            m_build = re.search(r'"buildid"\s+"(\d+)"', txt)
+            if not (m_id and m_dir):
+                continue
+            app_id = m_id.group(1)
+            install_path = steamapps / "common" / m_dir.group(1)
+            if not install_path.is_dir():
+                continue
+            apps[app_id] = InstalledApp(
+                app_id=app_id,
+                name=m_name.group(1) if m_name else m_dir.group(1),
+                install_dir=install_path,
+                state_flags=int(m_state.group(1)) if m_state else 0,
+                size_on_disk=int(m_size.group(1)) if m_size else 0,
+                build_id=m_build.group(1) if m_build else "",
+            )
+    return apps
+
+
+def find_game_dir(app_id: str, dir_hints: tuple[str, ...] = ()) -> Optional[Path]:
+    """Find installed game directory by Steam AppID or folder name fallback."""
+    apps = scan_installed_apps()
+    if app_id in apps and apps[app_id].state_flags == 4:
+        return apps[app_id].install_dir
+    for steamapps in get_steam_libraries():
+        for hint in dir_hints:
+            p = steamapps / "common" / hint
+            if p.is_dir() and any(p.iterdir()) and dir_size_bytes(p) > 50_000_000:
+                return p
+    return None
+
+
+@contextmanager
+def new_archive(tmp: Path, original: Path) -> Iterator[BinaryIO]:
+    """Open `tmp` to write a smaller version of `original`; removed again if that fails."""
+    require_space_for(original)
+    try:
+        with open(tmp, "wb") as f:
+            yield f
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def require_space_for(original: Path, need: int | None = None) -> None:
+    """Rewriting an archive needs room for a second copy (or `need` bytes) while it runs."""
+    free = shutil.disk_usage(original.parent).free
+    if need is None:
+        need = file_size_on_disk(original)
+    if free < need:
+        raise RuntimeError(
+            f"Not enough free space: rewriting {original.name} needs {need / 1e9:.1f} GB "
+            f"for a moment, and the drive has {free / 1e9:.1f} GB free."
+        )
+
+
+if sys.platform == "win32":
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.GetCompressedFileSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+    _kernel32.GetCompressedFileSizeW.restype = wintypes.DWORD
+
+
+def file_size_on_disk(path: Path) -> int:
+    """Return actual allocated bytes on disk (handles sparse and compressed files)."""
+    if sys.platform == "win32":
+        high = wintypes.DWORD(0)
+        ctypes.set_last_error(0)
+        low = _kernel32.GetCompressedFileSizeW(str(path), ctypes.byref(high))
+        if low != 0xFFFFFFFF or ctypes.get_last_error() == 0:
+            return (high.value << 32) | low
+    return path.stat().st_size
+
+
+def dir_size_bytes(path: Path) -> int:
+    total = 0
+    for root, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if d != "_fg_slim_backup"]
+        for fn in files:
+            try:
+                total += file_size_on_disk(Path(root) / fn)
+            except OSError:
+                pass
+    return total
+
+
+def _steam_root_candidates() -> List[Path]:
+    roots: List[Path] = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+            val, _ = winreg.QueryValueEx(k, "SteamPath")
+            roots.append(Path(val))
+    except OSError:
+        pass
+    for c in STEAM_VDF_CANDIDATES:
+        roots.append(c.parent.parent)
+    return roots
+
+
+def find_steam_header_image(app_id: str) -> Optional[Path]:
+    """Return local Steam librarycache header image path for app_id if available."""
+    for root in _steam_root_candidates():
+        cache_dir = root / "appcache" / "librarycache" / str(app_id)
+        if cache_dir.is_dir():
+            for rel in ("header.jpg", "library_header.jpg"):
+                p = cache_dir / rel
+                if p.is_file():
+                    return p
+            for p in cache_dir.rglob("library_header.jpg"):
+                if p.is_file():
+                    return p
+            for p in cache_dir.rglob("*header*.jpg"):
+                if p.is_file() and "blur" not in p.name.lower():
+                    return p
+        flat = root / "appcache" / "librarycache" / f"{app_id}_header.jpg"
+        if flat.is_file():
+            return flat
+    return None
+
+
+def find_steam_icon_image(app_id: str) -> Optional[Path]:
+    """Return local Steam square icon image path for app_id if available."""
+    for root in _steam_root_candidates():
+        cache_dir = root / "appcache" / "librarycache" / str(app_id)
+        if cache_dir.is_dir():
+            # Top-level 40-char hex .jpg in librarycache/<app_id>/ is Steam's square game icon
+            for p in sorted(cache_dir.iterdir()):
+                if p.is_file() and p.suffix.lower() in (".jpg", ".png") and len(p.stem) == 40:
+                    return p
+            for p in sorted(cache_dir.glob("*icon*.jpg")):
+                return p
+    return None
+
+
+def steam_run(app_id: str) -> None:
+    subprocess.Popen(["cmd", "/c", "start", "", f"steam://run/{app_id}"], shell=False)
+
+
+def steam_install(app_id: str) -> None:
+    subprocess.Popen(["cmd", "/c", "start", "", f"steam://install/{app_id}"], shell=False)
+
+
+def steam_uninstall(app_id: str) -> None:
+    subprocess.Popen(["cmd", "/c", "start", "", f"steam://uninstall/{app_id}"], shell=False)
+
+
+_APPS_SECTION_PATH = ("userlocalconfigstore", "software", "valve", "steam", "apps")
+_VDF_SINGLE_KEY_RE = re.compile(r'^"((?:[^"\\]|\\.)*)"\s*(?://.*)?$')
+_VDF_KV_LINE_RE = re.compile(r'^(\s*)"((?:[^"\\]|\\.)*)"(\s+)"((?:[^"\\]|\\.)*)"(\s*(?://.*)?)$')
+
+
+def _count_unescaped_quotes(s: str) -> int:
+    count = 0
+    escaped = False
+    for ch in s:
+        if escaped:
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch == '"':
+            count += 1
+    return count
+
+
+def find_steam_exe() -> Optional[Path]:
+    """Locate steam.exe via Windows registry or standard install paths."""
+    if sys.platform == "win32":
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+                for val_name in ("SteamExe", "SteamPath"):
+                    try:
+                        val, _ = winreg.QueryValueEx(k, val_name)
+                    except OSError:
+                        continue
+                    p = Path(val)
+                    if p.is_dir():
+                        p = p / "steam.exe"
+                    if p.is_file():
+                        return p
+        except OSError:
+            pass
+    for root in _steam_root_candidates():
+        cand = root / "steam.exe"
+        if cand.is_file():
+            return cand
+    return None
+
+
+def find_localconfig_vdfs() -> List[Path]:
+    """Return existing userdata/*/config/localconfig.vdf files under the active Steam root."""
+    for root in _steam_root_candidates():
+        userdata = root / "userdata"
+        if not userdata.is_dir():
+            continue
+        vdfs = [p for p in userdata.glob("*/config/localconfig.vdf") if p.is_file()]
+        if vdfs:
+            vdfs.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            return vdfs
+    return []
+
+
+def _parse_apps_section_and_patch_vdf(text: str, app_id: str, flag: str) -> Tuple[str, bool]:
+    """Insert or append `flag` in LaunchOptions for `app_id` strictly inside Steam Apps section."""
+    eol = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines(keepends=True)
+    out: List[str] = []
+
+    section_stack: List[str] = []
+    pending_key: Optional[str] = None
+    in_multiline_quote = False
+    apps_indent = "\t\t\t\t"
+    app_indent = "\t\t\t\t\t"
+
+    seen_app_block = False
+    seen_launch_opts = False
+    changed = False
+    app_id_str = str(app_id)
+    target_app_path = _APPS_SECTION_PATH + (app_id_str,)
+
+    for line in lines:
+        raw_no_eol = line.rstrip("\r\n")
+        stripped = raw_no_eol.strip()
+
+        if in_multiline_quote:
+            out.append(line)
+            if _count_unescaped_quotes(raw_no_eol) % 2 == 1:
+                in_multiline_quote = False
+            continue
+
+        if stripped == "{":
+            if pending_key is not None:
+                section_stack.append(pending_key)
+                indent = raw_no_eol[: len(raw_no_eol) - len(raw_no_eol.lstrip(" \t"))]
+                if tuple(section_stack) == _APPS_SECTION_PATH:
+                    apps_indent = indent
+                elif tuple(section_stack) == target_app_path:
+                    seen_app_block = True
+                    app_indent = indent
+            else:
+                section_stack.append("")
+            pending_key = None
+            out.append(line)
+            continue
+
+        if stripped == "}":
+            cur_path = tuple(section_stack)
+            if cur_path == target_app_path and not seen_launch_opts:
+                out.append(f'{app_indent}\t"LaunchOptions"\t\t"{flag}"{eol}')
+                seen_launch_opts = True
+                changed = True
+            elif cur_path == _APPS_SECTION_PATH and not seen_app_block:
+                out.append(f'{apps_indent}\t"{app_id_str}"{eol}')
+                out.append(f'{apps_indent}\t{{{eol}')
+                out.append(f'{apps_indent}\t\t"LaunchOptions"\t\t"{flag}"{eol}')
+                out.append(f'{apps_indent}\t}}{eol}')
+                seen_app_block = True
+                seen_launch_opts = True
+                changed = True
+            if section_stack:
+                section_stack.pop()
+            pending_key = None
+            out.append(line)
+            continue
+
+        m_key = _VDF_SINGLE_KEY_RE.match(stripped)
+        if m_key:
+            pending_key = m_key.group(1).lower()
+            out.append(line)
+            continue
+
+        pending_key = None
+        if tuple(section_stack) == target_app_path:
+            m_kv = _VDF_KV_LINE_RE.match(raw_no_eol)
+            if m_kv and m_kv.group(2).lower() == "launchoptions":
+                seen_launch_opts = True
+                indent, key_name, sep, val, trailing = m_kv.groups()
+                tokens = val.split()
+                if flag in tokens:
+                    out.append(line)
+                else:
+                    new_val = f"{val} {flag}".strip() if val.strip() else flag
+                    line_eol = line[len(raw_no_eol):] or eol
+                    out.append(f'{indent}"{key_name}"{sep}"{new_val}"{trailing}{line_eol}')
+                    changed = True
+                continue
+
+        if _count_unescaped_quotes(raw_no_eol) % 2 == 1:
+            in_multiline_quote = True
+        out.append(line)
+
+    return ("".join(out) if changed else text), changed
+
+
+def has_steam_launch_option(app_id: str, flag: str) -> bool:
+    """Return True if `flag` is already configured in Steam LaunchOptions for `app_id`."""
+    vdfs = find_localconfig_vdfs()
+    if not vdfs:
+        return False
+    for vdf in vdfs:
+        try:
+            txt = vdf.read_text(encoding="utf-8", errors="replace")
+            _, changed = _parse_apps_section_and_patch_vdf(txt, app_id, flag)
+            if not changed:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _is_steam_running() -> bool:
+    if sys.platform != "win32":
+        return False
+    kwargs = {}
+    if hasattr(subprocess, "CREATE_NO_WINDOW"):
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    res = subprocess.run(
+        ["tasklist", "/FI", "IMAGENAME eq steam.exe", "/NH"],
+        capture_output=True,
+        text=True,
+        check=False,
+        **kwargs,
+    )
+    return "steam.exe" in res.stdout.lower()
+
+
+def apply_steam_launch_option(app_id: str, flag: str, restart_steam: bool = True) -> str:
+    """Add `flag` to Steam LaunchOptions for `app_id`, gracefully restarting Steam if running."""
+    vdfs = find_localconfig_vdfs()
+    if not vdfs:
+        raise RuntimeError("Could not find Steam userdata localconfig.vdf.")
+
+    needs_patch = False
+    for vdf in vdfs:
+        txt = vdf.read_text(encoding="utf-8", errors="replace")
+        _, changed = _parse_apps_section_and_patch_vdf(txt, app_id, flag)
+        if changed:
+            needs_patch = True
+            break
+
+    if not needs_patch:
+        return f"Steam launch option '{flag}' is already configured."
+
+    was_running = _is_steam_running()
+    steam_exe = find_steam_exe()
+    if was_running:
+        if not steam_exe:
+            raise RuntimeError("Steam is running but steam.exe could not be located.")
+        kwargs = {}
+        if hasattr(subprocess, "CREATE_NO_WINDOW"):
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        subprocess.Popen([str(steam_exe), "-shutdown"], **kwargs)
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            if not _is_steam_running():
+                break
+            time.sleep(0.5)
+        else:
+            raise RuntimeError(
+                "Steam did not exit within 15s. Please close Steam manually and try again."
+            )
+
+    patched_count = 0
+    for vdf in vdfs:
+        txt = vdf.read_text(encoding="utf-8", errors="replace")
+        new_txt, changed = _parse_apps_section_and_patch_vdf(txt, app_id, flag)
+        if not changed:
+            continue
+        bak = vdf.with_suffix(".vdf.fg_slim.bak")
+        if not bak.exists():
+            shutil.copy2(vdf, bak)
+        tmp = vdf.with_suffix(".vdf.fg_slim.tmp")
+        tmp.write_text(new_txt, encoding="utf-8", newline="")
+        os.replace(tmp, vdf)
+        patched_count += 1
+
+    if was_running and restart_steam and steam_exe:
+        flags = 0
+        if hasattr(subprocess, "DETACHED_PROCESS"):
+            flags |= subprocess.DETACHED_PROCESS
+        if hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP"):
+            flags |= subprocess.CREATE_NEW_PROCESS_GROUP
+        subprocess.Popen([str(steam_exe)], creationflags=flags)
+        return f"Added '{flag}' to Steam Launch Options ({patched_count} config) and restarted Steam."
+
+    return f"Added '{flag}' to Steam Launch Options ({patched_count} config)."
