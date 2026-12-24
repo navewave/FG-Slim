@@ -3,7 +3,7 @@
 | Game | AppID | Engine | Orig Size | Slimmed Size | Saved | Training Mode Verified | Notes |
 |---|---:|---|---:|---:|---:|---|---|
 | Street Fighter V | 310950 | UE4 | — | — | — | Reference | Loose `.wmv` movie stubbing + `SFV-Slim` |
-| Guilty Gear -Strive- | 1384160 | UE4.25 Pak v9 | 32.09 GB | ~9.89 GB | ~22.2 GB | Reference | `GGST-Slim` |
+| Guilty Gear -Strive- | 1384160 | UE4.25 Pak v9 | 32.09 GB | ~9.89 GB | ~22.2 GB | Reference | `GGST-Slim` is built in since Dec 23 (`core/pak_v9.py`, `core/ue425_textures.py`): output byte-identical to it on a sample archive. Not run on a full install yet |
 | Granblue Fantasy Versus: Rising | 2157560 | UE4.27 Pak v11 | 23.53 GB | 9.60 GB | 13.93 GB | Verified (Online Match) | Requires `-fileopenlog` |
 | Ultra Street Fighter IV | 45760 | MT Framework | 16.40 GB | 7.95 GB | 8.45 GB | **PASS** | Stubbed `.wmv` movies and their `.wma` soundtracks (3.58 GB) + lossless Windows LZX packing of `.emb/.ema/.emo/.bac/.emm`; optional ENG/JPN `.csb` voices (0.08 GB) |
 | Persona 4 Arena Ultimax | 1602010 | ArcSys / WMV | 23.05 GB | 9.93 GB | 13.12 GB | **PASS** | Stubbed 73 WMV movies (3.88 GB), silent story voices (3.49 GB), black story/gallery art (1.66 GB) + lossless Windows LZX packing; optional ENG/JPN battle voices (1.81 GB). Files must never be deleted: the game stops with "NotFindFile" |

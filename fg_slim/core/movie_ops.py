@@ -87,6 +87,15 @@ def get_dummy_wmv_bytes(ffmpeg_path: str | None = None) -> bytes:
 
 
 @lru_cache(maxsize=1)
+def get_ggst_mp4_bytes() -> bytes:
+    """The black clip that is known to work in Guilty Gear -Strive-."""
+    found = _find_stub("ggst.mp4")
+    if not found:
+        raise RuntimeError("stub/ggst.mp4 is missing")
+    return found.read_bytes()
+
+
+@lru_cache(maxsize=1)
 def get_silent_ogg_bytes() -> bytes:
     """A fifth of a second of silence, from the bundled stub/stub.ogg."""
     found = _find_stub("stub.ogg")
