@@ -18,18 +18,18 @@ There's no ready-made download yet. For now, see [Build it yourself](#build-it-y
 
 1. Close the game you want to shrink, then open `FG-Slim.exe`. It finds your Steam games by itself.
 2. Answer a few questions about what you use, or pick a game to choose exactly what goes.
-3. Check the list and press **Slim**. Nothing changes before that.
+3. Check the list and press **Trim**. Nothing changes before that.
 4. Play a match. If you're happy, remove the safety copy to get the rest of the space back.
 
 **If some texture options are missing:** Tekken 8 and Granblue need a file called `oo2core_9_win64.dll` for those. It can't be included here, but FG-Slim uses the copy from any Steam game that has one. Everything else works without it.
 
 ## After a game update
 
-Steam may put trimmed files back. FG-Slim notices the update and offers **Slim again**, which repeats your last choices.
+Steam may put trimmed files back. FG-Slim notices the update and offers **Trim again**, which repeats your last choices.
 
-## Undo
+## Restore
 
-If you kept a safety copy, use **Undo slimming**. Otherwise, in Steam: Properties → Installed Files → **Verify integrity of game files**.
+If you kept a safety copy, use **Restore**. Otherwise, in Steam: Properties → Installed Files → **Verify integrity of game files**.
 
 ## Build it yourself
 

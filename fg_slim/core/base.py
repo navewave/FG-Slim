@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import shutil
+import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -75,22 +75,37 @@ class GameModule(ABC):
 
     def delete_backup(self, game_dir: Path) -> None:
         """Permanently delete the backup. The slimmed game itself is not touched."""
-        for p in self.backup_files(game_dir):
+        from fg_slim.core import copies
+
+        # The second part is for leftovers that are no backup on their own.
+        for p in {*self.backup_files(game_dir), *GameModule.backup_files(self, game_dir)}:
             p.unlink()
-        shutil.rmtree(game_dir / BACKUP_DIR, ignore_errors=True)
+        copies.remove_empty(game_dir)
 
 
 class PakBakMixin:
-    """For games whose original pak is kept beside the slimmed one as `<name>.pak.bak`."""
+    """For games whose original pak is kept beside the slimmed one as `<name>.pak.bak`.
+
+    When the player picked another place for copies, it is in the backup folder instead.
+    """
 
     def _pak_path(self, game_dir: Path) -> Path:
         raise NotImplementedError
 
+    def _bak_path(self, game_dir: Path) -> Path:
+        pak = self._pak_path(game_dir)
+        beside, bdir = pak.with_suffix(".pak.bak"), game_dir / BACKUP_DIR
+        if beside.is_file() or not os.path.isjunction(bdir):
+            return beside
+        return bdir / pak.relative_to(game_dir)
+
     def backup_files(self, game_dir: Path) -> List[Path]:
-        bak = self._pak_path(game_dir).with_suffix(".pak.bak")
+        bak = self._bak_path(game_dir)
         # Without the original pak there is nothing to restore, so a stray .sig in the
         # backup folder does not count as a backup.
-        return [bak, *super().backup_files(game_dir)] if bak.is_file() else []
+        if not bak.is_file():
+            return []
+        return [bak, *(p for p in super().backup_files(game_dir) if p != bak)]
 
     def delete_backup(self, game_dir: Path) -> None:
         pak = self._pak_path(game_dir)

@@ -6,6 +6,7 @@
 
 use crate::backend::{GameFull, SlimOption};
 use crate::friendly::{is_eng_voice, is_jpn_voice};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,13 +215,29 @@ impl Answers {
     }
 }
 
+/// The option's size as far as this topic goes. An option that belongs to several topics
+/// is split between them, so the questions never add up to more than the real total.
+fn share(game_id: &str, o: &SlimOption, topic: Topic) -> u64 {
+    let all = topics(game_id, &o.id);
+    if all.contains(&topic) {
+        o.size_bytes / all.len() as u64
+    } else {
+        0
+    }
+}
+
+/// How much of what goes (`ids`) from this game is down to one topic.
+pub fn cut(g: &GameFull, ids: &BTreeSet<String>, topic: Topic) -> u64 {
+    g.options
+        .iter()
+        .filter(|o| ids.contains(&o.id))
+        .map(|o| share(&g.id, o, topic))
+        .sum()
+}
+
 /// The most space a question can still decide over in this game.
 pub fn at_stake(g: &GameFull, topic: Topic) -> u64 {
-    let sizes = g
-        .options
-        .iter()
-        .filter(|o| topics(&g.id, &o.id).contains(&topic))
-        .map(|o| o.size_bytes);
+    let sizes = g.options.iter().map(|o| share(&g.id, o, topic));
     // Only one of the two voice languages can go.
     if topic == Topic::Voices {
         sizes.max().unwrap_or(0)
@@ -402,6 +419,36 @@ mod tests {
         assert!(a.removes("p4au", &opt("story_voices", true)));
         a.set(2, 1);
         assert!(a.removes("p4au", &opt("story_gallery_art", true)));
+    }
+
+    #[test]
+    fn questions_add_up_to_what_goes() {
+        let sized = |id: &str, size_bytes| SlimOption { size_bytes, ..opt(id, true) };
+        let mut g: GameFull = serde_json::from_str(
+            r#"{"id":"p4au","name":"P","app_id":"1","installed":true,"game_dir":"",
+                "launch_options_note":"","has_backup":false,"backup_bytes":0,"total_bytes":900}"#,
+        )
+        .unwrap();
+        g.options = vec![
+            sized("story_voices", 100),
+            sized("story_gallery_art", 60),
+            sized("voice_eng", 30),
+            sized("voice_jpn", 40),
+        ];
+        let sum = |a: &Answers| -> u64 {
+            let ids = crate::preset(&g, a);
+            let total = crate::gain(&g, &ids);
+            let parts: u64 = QUESTIONS.iter().map(|q| cut(&g, &ids, q.topic)).sum();
+            assert_eq!(parts, total);
+            for q in &QUESTIONS {
+                assert!(cut(&g, &ids, q.topic) <= at_stake(&g, q.topic));
+            }
+            total
+        };
+        assert_eq!(sum(&answered([1, 1, 1, 1, 1, 1, 0, 2])), 200);
+        // Keeping the extras also keeps the art shared with the story.
+        assert_eq!(sum(&answered([1, 1, 0, 1, 1, 1, 0, 2])), 140);
+        assert_eq!(sum(&answered([0, 0, 0, 0, 0, 0, 1, 0])), 0);
     }
 
     #[test]

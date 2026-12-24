@@ -26,10 +26,14 @@ pub const ROSE: Color32 = Color32::from_rgb(255, 128, 150);
 
 pub mod icon {
     pub const BACK: &str = "\u{E72B}";
+    /// Not a glyph: buttons draw a turning ring for it.
+    pub const BUSY: &str = "busy";
     pub const REFRESH: &str = "\u{E72C}";
     pub const CHECK: &str = "\u{E73E}";
     pub const UNDO: &str = "\u{E7A7}";
     pub const TRASH: &str = "\u{E74D}";
+    pub const OPEN: &str = "\u{E8A7}";
+    pub const GEAR: &str = "\u{E713}";
     pub const WARN: &str = "\u{E7BA}";
 }
 
@@ -77,9 +81,24 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// Windows' own "Show animations" setting.
+fn animations_wanted() -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn SystemParametersInfoW(action: u32, param: u32, out: *mut i32, update: u32) -> i32;
+    }
+    const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+    let mut on = 1;
+    // SAFETY: this action writes one BOOL to `out`.
+    let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on, 0) };
+    ok == 0 || on != 0
+}
+
 pub fn install(ctx: &egui::Context) {
     install_fonts(ctx);
     ctx.set_theme(egui::Theme::Dark);
+    // About what a browser moves per wheel notch; the default is 40.
+    ctx.options_mut(|o| o.line_scroll_speed = 120.0);
     ctx.style_mut(|s| {
         s.visuals = egui::Visuals::dark();
         s.visuals.panel_fill = GROUND;
@@ -96,6 +115,7 @@ pub fn install(ctx: &egui::Context) {
             w.rounding = Rounding::same(10.0);
             w.bg_fill = HOVER;
         }
+        s.animation_time = if animations_wanted() { 0.12 } else { 0.0 };
         s.text_styles.insert(TextStyle::Body, body(15.0));
         s.text_styles.insert(TextStyle::Button, semi(15.0));
         s.interaction.selectable_labels = false;

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import os
 import struct
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Set
 
-from fg_slim.core import compact, silence
+from fg_slim.core import compact, silence, sparse
 from fg_slim.core.base import GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_wmv_bytes
 from fg_slim.core.steam import dir_size_bytes
@@ -98,7 +97,7 @@ def _stub_uni2_archive(arc: _Uni2Archive, game_dir: Path, keep_backup: bool) -> 
             dst = bdir / src.relative_to(game_dir)
             dst.parent.mkdir(parents=True, exist_ok=True)
             if not dst.exists():
-                os.replace(src, dst)
+                sparse.move_file(src, dst)
                 if src == arc.idx_path:
                     raw = dst.read_bytes()
                 continue
@@ -230,7 +229,7 @@ class UNI2Module(GameModule):
                     dst = bdir / p.relative_to(game_dir)
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     if not dst.exists():
-                        os.replace(p, dst)
+                        sparse.move_file(p, dst)
                 p.write_bytes(wmv_stub)
                 if progress_cb:
                     progress_cb(step, total_steps, f"Stubbing {p.name}")
@@ -257,6 +256,6 @@ class UNI2Module(GameModule):
             if p.is_file():
                 dst = game_dir / p.relative_to(bdir)
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(p, dst)
+                sparse.move_file(p, dst)
                 restored += 1
         return f"Restored {restored} UNI2 files."

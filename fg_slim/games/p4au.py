@@ -10,13 +10,12 @@ pictures become plain black ones and voices become silent ones, in the same form
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import struct
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set
 
-from fg_slim.core import compact, silence
+from fg_slim.core import compact, silence, sparse
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_wmv_bytes
 from fg_slim.core.steam import dir_size_bytes
@@ -260,7 +259,7 @@ class P4AUModule(GameModule):
                 dst = bdir / p.relative_to(game_dir)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 if not dst.exists():
-                    os.replace(p, dst)
+                    sparse.move_file(p, dst)
             p.write_bytes(new)
             if progress_cb and (idx % 50 == 0 or idx == len(work)):
                 progress_cb(idx, len(work), f"Processing {p.name}")
@@ -287,6 +286,6 @@ class P4AUModule(GameModule):
             if p.is_file():
                 dst = game_dir / p.relative_to(bdir)
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(p, dst)
+                sparse.move_file(p, dst)
                 restored += 1
         return f"Restored {restored} P4AU files."

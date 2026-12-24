@@ -196,8 +196,32 @@ def find_steam_header_image(app_id: str) -> Optional[Path]:
     return None
 
 
+def find_steam_cover_image(app_id: str) -> Optional[Path]:
+    """Return local Steam portrait (600x900) library art path for app_id if available."""
+    for root in _steam_root_candidates():
+        cache = root / "appcache" / "librarycache"
+        cache_dir = cache / str(app_id)
+        if cache_dir.is_dir():
+            for name in ("library_600x900.jpg", "library_capsule.jpg"):
+                for p in cache_dir.rglob(name):
+                    return p
+        flat = cache / f"{app_id}_library_600x900.jpg"
+        if flat.is_file():
+            return flat
+    return None
+
+
 def find_steam_icon_image(app_id: str) -> Optional[Path]:
-    """Return local Steam square icon image path for app_id if available."""
+    """Return the game's icon if available: the sharp one of its shortcut, else Steam's small one."""
+    key = rf"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App {app_id}"
+    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0, winreg.KEY_READ | view) as k:
+                icon = Path(winreg.QueryValueEx(k, "DisplayIcon")[0])
+        except OSError:
+            continue
+        if icon.suffix.lower() == ".ico" and icon.is_file():
+            return icon
     for root in _steam_root_candidates():
         cache_dir = root / "appcache" / "librarycache" / str(app_id)
         if cache_dir.is_dir():

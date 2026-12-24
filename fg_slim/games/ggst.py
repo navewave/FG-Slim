@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO, Callable, Dict, Iterator, List, Set, Tuple
 
-from fg_slim.core import pak_v9, silence, ue425_textures
+from fg_slim.core import pak_v9, silence, sparse, ue425_textures
 from fg_slim.core.base import GameModule, PakBakMixin, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.history import NOTHING
 from fg_slim.core.movie_ops import get_ggst_mp4_bytes
@@ -218,21 +218,22 @@ class GGSTModule(PakBakMixin, GameModule):
 
         require_space_for(pak)
         before = pak.stat().st_size
-        tmp, bak = Path(f"{pak}.new"), Path(f"{pak}.bak")
+        tmp, bak = Path(f"{pak}.new"), self._bak_path(game_dir)
         pak_v9.rewrite_pak(
             str(pak), str(tmp), GGST_AES_KEY, drop, replace, compress,
             (lambda i, n: progress_cb(i, n, "Rewriting the archive")) if progress_cb else None,
         )
         pak_v9.parse_pak(str(tmp), GGST_AES_KEY)  # raises if the index was not written properly
         if keep_backup and not bak.exists():
-            os.replace(pak, bak)
+            bak.parent.mkdir(parents=True, exist_ok=True)
+            sparse.move_file(pak, bak)
         os.replace(tmp, pak)
         return f"GGST slimmed: {before/1e9:.2f} GB -> {pak.stat().st_size/1e9:.2f} GB"
 
     def restore(self, game_dir: Path) -> str:
         pak = self._pak_path(game_dir)
-        bak = pak.with_suffix(".pak.bak")
+        bak = self._bak_path(game_dir)
         if not bak.is_file():
             return "No pakchunk0-WindowsNoEditor.pak.bak found."
-        os.replace(bak, pak)
+        sparse.move_file(bak, pak)
         return "Restored original GGST pak."

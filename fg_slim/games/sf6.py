@@ -371,7 +371,7 @@ class SF6Module(GameModule):
         ranges = sorted(jobs)
         makers = [jobs[r] for r in ranges]
         if progress_cb:
-            progress_cb(0, len(ranges), "Saving the undo copy" if keep_backup else "Trimming")
+            progress_cb(0, len(ranges), "Saving the safety copy" if keep_backup else "Trimming")
         sparse.overwrite(
             pak,
             ranges,
@@ -394,7 +394,7 @@ class SF6Module(GameModule):
                     continue
                 if not files.issuperset(sparse.saved_ranges(b)):
                     raise RuntimeError(
-                        "Steam has updated Street Fighter 6 since it was trimmed, so the undo "
+                        "Steam has updated Street Fighter 6 since it was trimmed, so the safety "
                         "copy no longer fits. Use Verify integrity of game files in Steam instead."
                     )
         n = sparse.restore_tree(game_dir)

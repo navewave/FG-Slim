@@ -11,7 +11,6 @@ Supports:
 
 from __future__ import annotations
 
-import os
 import struct
 from collections import defaultdict
 from dataclasses import dataclass
@@ -369,7 +368,7 @@ class MBTLModule(GameModule):
                 dst = bdir / p.relative_to(game_dir)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 if not dst.exists():
-                    os.replace(p, dst)
+                    sparse.move_file(p, dst)
                 else:
                     p.unlink()
             else:
@@ -390,7 +389,7 @@ class MBTLModule(GameModule):
                     dst = bdir / p.relative_to(game_dir)
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     if not dst.exists():
-                        os.replace(p, dst)
+                        sparse.move_file(p, dst)
                 p.write_bytes(wmv_stub)
                 if progress_cb:
                     progress_cb(step, total_steps, f"Stubbing {p.name}")

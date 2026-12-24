@@ -53,9 +53,10 @@ def _tree_hash(folder: Path) -> str:
     while todo:
         with os.scandir(todo.pop()) as entries:
             for e in sorted(entries, key=lambda e: e.name):
+                if e.name == BACKUP_DIR:
+                    continue
                 if e.is_dir(follow_symlinks=False):
-                    if e.name != BACKUP_DIR:
-                        todo.append(e.path)
+                    todo.append(e.path)
                 else:
                     st = e.stat()
                     h.update(f"{e.path}|{st.st_size}|{st.st_mtime_ns}\n".encode("utf-8", "replace"))

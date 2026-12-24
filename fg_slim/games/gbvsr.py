@@ -9,7 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
-from fg_slim.core import silence
+from fg_slim.core import silence, sparse
 from fg_slim.core.base import GameModule, PakBakMixin, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_mp4_bytes
 from fg_slim.core.pak_io import OodleCodec, PakEntryMeta, PakReader, PakWriter, find_oodle_dll, is_rewritten_entry
@@ -353,9 +353,10 @@ class GBVSRModule(PakBakMixin, GameModule):
 
             writer.finalize()
 
-        bak = pak.with_suffix(".pak.bak")
+        bak = self._bak_path(game_dir)
         if keep_backup and not bak.exists():
-            os.replace(pak, bak)
+            bak.parent.mkdir(parents=True, exist_ok=True)
+            sparse.move_file(pak, bak)
         os.replace(tmp, pak)
 
         sig = pak.with_suffix(".sig")
@@ -372,10 +373,10 @@ class GBVSRModule(PakBakMixin, GameModule):
 
     def restore(self, game_dir: Path) -> str:
         pak = self._pak_path(game_dir)
-        bak = pak.with_suffix(".pak.bak")
+        bak = self._bak_path(game_dir)
         if not bak.is_file():
             return "No pakchunk0-WindowsNoEditor.pak.bak found; use Steam Verify Integrity."
-        os.replace(bak, pak)
+        sparse.move_file(bak, pak)
         sig_bak = game_dir / "_fg_slim_backup" / "pakchunk0-WindowsNoEditor.sig"
         if sig_bak.is_file():
             shutil.move(str(sig_bak), str(pak.with_suffix(".sig")))

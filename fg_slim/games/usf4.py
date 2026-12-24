@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Dict, List, Set
 
-from fg_slim.core import compact, silence
+from fg_slim.core import compact, silence, sparse
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_wma_bytes, get_dummy_wmv_bytes
 from fg_slim.core.steam import dir_size_bytes
@@ -94,7 +94,7 @@ class USF4Module(GameModule):
                 dst = bdir / p.relative_to(game_dir)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 if not dst.exists():
-                    os.replace(p, dst)
+                    sparse.move_file(p, dst)
             if oid.startswith("movies_"):
                 p.write_bytes(stubs[p.suffix.lower()])
             elif p.exists():
@@ -123,6 +123,6 @@ class USF4Module(GameModule):
             if p.is_file():
                 dst = game_dir / p.relative_to(bdir)
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(p, dst)
+                sparse.move_file(p, dst)
                 restored += 1
         return f"Restored {restored} USF4 files."

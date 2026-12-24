@@ -5,12 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import multiprocessing
-import shutil
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from fg_slim.core import history, scan_cache
+from fg_slim import __version__
+from fg_slim.core import copies, history, scan_cache
 from fg_slim.core.base import BACKUP_DIR, GameModule
 from fg_slim.core.pak_io import find_oodle_dll
 from fg_slim.core.steam import (
@@ -18,6 +18,7 @@ from fg_slim.core.steam import (
     dir_size_bytes,
     file_size_on_disk,
     find_game_dir,
+    find_steam_cover_image,
     find_steam_header_image,
     find_steam_icon_image,
     has_steam_launch_option,
@@ -49,6 +50,14 @@ def _game_size(mod: GameModule, game_dir: Path) -> int:
     return dir_size_bytes(game_dir) - beside
 
 
+def _sizes(mod: GameModule, game_dir: Path) -> Dict[str, int]:
+    """Disk use before a change, to report next to the disk use after it."""
+    return {
+        "old_total_bytes": _game_size(mod, game_dir),
+        "old_backup_bytes": _backup_info(mod, game_dir)[1],
+    }
+
+
 def _update_info(mod: GameModule, game_dir: Path) -> Dict[str, Any]:
     """Whether Steam updated the game since it was trimmed, and which options need a missing file."""
     info = history.status(mod, game_dir)
@@ -57,18 +66,21 @@ def _update_info(mod: GameModule, game_dir: Path) -> Dict[str, Any]:
 
 
 def _cleanup_empty_backup(game_dir: Path) -> None:
-    bdir = game_dir / BACKUP_DIR
-    if bdir.is_dir() and not any(p.is_file() for p in bdir.rglob("*")):
-        shutil.rmtree(bdir, ignore_errors=True)
+    copies.remove_empty(game_dir)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     if argv is None and len(sys.argv) == 1:
-        from fg_slim.gui import launch_gui
-        launch_gui()
-        return 0
+        try:
+            from fg_slim.gui import launch_gui
+        except ImportError:  # left out of the ready-to-use zip
+            argv = ["--help"]
+        else:
+            launch_gui()
+            return 0
 
     p = argparse.ArgumentParser(description="FG-Slim: Steam Fighting Game Shrinker")
+    p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--list", action="store_true", help="List supported games and install status")
     p.add_argument("--scan-all", action="store_true", help="Scan all installed games and output full options")
     p.add_argument("--game", type=str, help="Game module ID (e.g. gbvsr, ggst, sfv, usf4)")
@@ -84,7 +96,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--options", type=str, default=None, help="Comma-separated option IDs (defaults to recommended)")
     p.add_argument("--no-backup", action="store_true", help="Do not keep backup files")
     p.add_argument("--json", action="store_true", help="Output machine-readable JSON / NDJSON")
+    p.add_argument(
+        "--set-copy-folder",
+        metavar="FOLDER",
+        help='Keep new safety copies in this folder ("" for inside each game\'s folder)',
+    )
     args = p.parse_args(argv)
+
+    if args.set_copy_folder is not None:
+        chosen = args.set_copy_folder.strip()
+        try:
+            copies.set_folder(Path(chosen) if chosen else None)
+        except (OSError, RuntimeError) as exc:
+            print(json.dumps({"type": "error", "error": str(exc)}) if args.json else f"ERROR: {exc}")
+            return 1
+        where = str(copies.folder() or "")
+        print(json.dumps({"copy_folder": where}) if args.json else where or "Inside each game's folder")
+        return 0
 
     if args.scan_all:
         games = []
@@ -94,6 +122,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 has_bak, bak_bytes = _backup_info(mod, gdir)
                 hdr = find_steam_header_image(mod.app_id)
                 ico = find_steam_icon_image(mod.app_id)
+                cov = find_steam_cover_image(mod.app_id)
                 try:
                     sc = scan_cache.scan(mod, gdir)
                     games.append({
@@ -104,6 +133,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         "game_dir": str(gdir),
                         "header_image": str(hdr) if hdr else "",
                         "icon_image": str(ico) if ico else "",
+                        "cover_image": str(cov) if cov else "",
                         "launch_options_note": mod.launch_options_note,
                         "launch_options_applied": (
                             has_steam_launch_option(mod.app_id, mod.launch_options_note)
@@ -155,7 +185,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "installed": False,
                     "game_dir": "",
                     "header_image": "",
-                    "icon_image": "",
+                    "icon_image": str(find_steam_icon_image(mod.app_id) or ""),
+                    "cover_image": "",
                     "launch_options_note": mod.launch_options_note,
                     "launch_options_applied": (
                         has_steam_launch_option(mod.app_id, mod.launch_options_note)
@@ -169,9 +200,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "options": [],
                 })
         if args.json:
-            print(json.dumps({"games": games}), flush=True)
+            library = {"version": __version__, "games": games}
+            print(json.dumps(library), flush=True)
             # Lets the GUI show the library right away next time, while it checks again.
-            scan_cache.save("last_scan.json", {"games": games})
+            scan_cache.save("last_scan.json", library)
         else:
             for g in games:
                 st = f"INSTALLED ({_fmt_gb(g['total_bytes'])}, {len(g['options'])} opts)" if g["installed"] else "not installed"
@@ -187,6 +219,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 sz = _game_size(mod, gdir) if gdir else 0
                 hdr = find_steam_header_image(mod.app_id)
                 ico = find_steam_icon_image(mod.app_id)
+                cov = find_steam_cover_image(mod.app_id)
                 games.append({
                     "id": mod.id,
                     "name": mod.name,
@@ -195,6 +228,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "game_dir": str(gdir) if gdir else "",
                     "header_image": str(hdr) if hdr else "",
                     "icon_image": str(ico) if ico else "",
+                    "cover_image": str(cov) if cov else "",
                     "launch_options_note": mod.launch_options_note,
                     "launch_options_applied": (
                         has_steam_launch_option(mod.app_id, mod.launch_options_note)
@@ -232,6 +266,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"{mod.name} is not installed.")
         return 1
 
+    old = _sizes(mod, gdir) if args.json and not args.scan else {}
+
     if args.apply_launch_options:
         has_bak, bak_bytes = _backup_info(mod, gdir)
         if not mod.launch_options_note:
@@ -248,6 +284,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.json:
             print(json.dumps({
                 "type": "done",
+                **old,
                 "summary": summary,
                 "new_total_bytes": _game_size(mod, gdir),
                 "has_backup": has_bak,
@@ -274,6 +311,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.json:
             print(json.dumps({
                 "type": "done",
+                **old,
                 "summary": summary,
                 "freed_bytes": bak_bytes if has_bak else 0,
                 "new_total_bytes": _game_size(mod, gdir),
@@ -286,6 +324,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.restore:
         try:
+            copies.require_reachable(gdir)
+            copies.drop_unfinished(gdir)
             summary = history.undo(mod, gdir)
         except Exception as exc:
             if args.json:
@@ -300,6 +340,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             has_bak, bak_bytes = _backup_info(mod, gdir)
             print(json.dumps({
                 "type": "done",
+                **old,
                 "summary": summary,
                 "new_total_bytes": _game_size(mod, gdir),
                 "has_backup": has_bak,
@@ -369,6 +410,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 }), flush=True)
 
         try:
+            if args.no_backup:
+                copies.require_reachable(gdir)
+            else:
+                copies.prepare(mod, gdir)
             offered = [o.id for o in scan.options]
             summary = history.slim(mod, gdir, selected, offered, not args.no_backup, _pcb)
         except Exception as exc:
@@ -383,10 +428,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
         finally:
             scan_cache.forget(mod)
+            _cleanup_empty_backup(gdir)
         if args.json:
             has_bak, bak_bytes = _backup_info(mod, gdir)
             print(json.dumps({
                 "type": "done",
+                **old,
                 "summary": summary,
                 "new_total_bytes": _game_size(mod, gdir),
                 "has_backup": has_bak,

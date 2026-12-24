@@ -40,6 +40,9 @@ pub struct GameFull {
     pub header_image: String,
     #[serde(default)]
     pub icon_image: String,
+    /// Portrait library art.
+    #[serde(default)]
+    pub cover_image: String,
     pub launch_options_note: String,
     #[serde(default)]
     pub launch_options_applied: bool,
@@ -63,21 +66,13 @@ pub struct GameFull {
     pub options: Vec<SlimOption>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct ScanPayload {
-    pub name: String,
-    pub total_bytes: u64,
-    pub notes: String,
+/// The result of a scan.
+#[derive(Debug, Default, Deserialize)]
+pub struct Library {
+    pub games: Vec<GameFull>,
+    /// Version of the game scripts.
     #[serde(default)]
-    pub launch_options_applied: bool,
-    pub has_backup: bool,
-    pub backup_bytes: u64,
-    pub options: Vec<SlimOption>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ScanAllPayload {
-    games: Vec<GameFull>,
+    pub version: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -90,52 +85,85 @@ enum StreamEvent {
         message: String,
     },
     #[serde(rename = "done")]
-    Done {
-        summary: String,
-        new_total_bytes: u64,
-        has_backup: bool,
-        backup_bytes: u64,
-    },
+    Done(Finished),
     #[serde(rename = "error")]
     Error { error: String },
 }
 
+/// What the worker reports about one finished game.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Finished {
+    pub summary: String,
+    pub new_total_bytes: u64,
+    pub has_backup: bool,
+    pub backup_bytes: u64,
+    #[serde(default)]
+    pub old_total_bytes: u64,
+    #[serde(default)]
+    pub old_backup_bytes: u64,
+}
+
 pub enum BackendMsg {
-    AllScanned(Result<Vec<GameFull>, String>),
-    ScanLoaded {
-        game_id: String,
-        res: Result<ScanPayload, String>,
-    },
-    Progress {
+    AllScanned(Result<Library, String>),
+    Step {
+        index: usize,
         current: u64,
         total: u64,
         message: String,
     },
-    OpDone {
-        game_id: String,
-        res: Result<(String, u64, bool, u64), String>,
+    GameDone {
+        index: usize,
+        res: Result<Finished, String>,
     },
-    BatchProgress {
-        game_index: usize,
-        game_total: usize,
-        game_name: String,
-        current: u64,
-        total: u64,
-        message: String,
-    },
-    BatchDone {
-        summaries: Vec<String>,
-        errors: Vec<String>,
-    },
+    AllDone,
+    /// The new place for safety copies, or None when the player closed the folder window.
+    CopyFolder(Option<Result<String, String>>),
+}
+
+fn data_file(name: &str) -> Option<String> {
+    let dir = std::env::var_os("LOCALAPPDATA")?;
+    std::fs::read_to_string(PathBuf::from(dir).join("FG-Slim").join(name)).ok()
+}
+
+/// Where new safety copies go; empty for inside each game's folder.
+pub fn copy_folder() -> String {
+    data_file("settings.json")
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v["copy_folder"].as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// Lets the player pick a folder for new safety copies, or goes back to the default.
+pub fn spawn_copy_folder(pick: bool, tx: Sender<BackendMsg>, ctx: egui::Context) {
+    thread::spawn(move || {
+        let chosen = if pick {
+            rfd::FileDialog::new()
+                .set_title("Where should safety copies go?")
+                .pick_folder()
+                .map(|p| p.to_string_lossy().into_owned())
+        } else {
+            Some(String::new())
+        };
+        let res = chosen.map(|folder| {
+            let args = ["--set-copy-folder".to_string(), folder, "--json".to_string()];
+            let out = make_command(&args)?.output().map_err(|e| e.to_string())?;
+            let text = String::from_utf8_lossy(&out.stdout);
+            let v: serde_json::Value = serde_json::from_str(text.trim())
+                .map_err(|_| "The setting couldn't be saved.".to_string())?;
+            match (v["copy_folder"].as_str(), v["error"].as_str()) {
+                (Some(f), _) => Ok(f.to_owned()),
+                (_, e) => Err(e.unwrap_or("The setting couldn't be saved.").to_owned()),
+            }
+        });
+        let _ = tx.send(BackendMsg::CopyFolder(res));
+        ctx.request_repaint();
+    });
 }
 
 /// The library as it was at the end of the last scan, for showing something right away.
-pub fn last_scan() -> Option<Vec<GameFull>> {
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    let path = PathBuf::from(dir).join("FG-Slim").join("last_scan.json");
-    let text = std::fs::read_to_string(path).ok()?;
-    let parsed: ScanAllPayload = serde_json::from_str(&text).ok()?;
-    Some(parsed.games)
+pub fn last_scan() -> Option<Library> {
+    let text = data_file("last_scan.json")?;
+    serde_json::from_str(&text).ok()
 }
 
 fn find_worker_cmd() -> Result<(String, Vec<String>, PathBuf), String> {
@@ -143,15 +171,6 @@ fn find_worker_cmd() -> Result<(String, Vec<String>, PathBuf), String> {
     let exe_dir = exe
         .parent()
         .ok_or_else(|| "Cannot resolve exe directory".to_string())?;
-
-    let bundled = exe_dir.join("fg-slim-worker.exe");
-    if bundled.is_file() {
-        return Ok((
-            bundled.to_string_lossy().into_owned(),
-            vec![],
-            exe_dir.to_path_buf(),
-        ));
-    }
 
     for cand_dir in [
         Some(exe_dir.to_path_buf()),
@@ -164,15 +183,20 @@ fn find_worker_cmd() -> Result<(String, Vec<String>, PathBuf), String> {
     {
         let script = cand_dir.join("main.py");
         if script.is_file() {
+            // The ready-to-use zip brings its own Python; a build from source uses the installed one.
+            let own = cand_dir.join("python").join("python.exe");
+            let python = if own.is_file() { own.to_string_lossy().into_owned() } else { "python".into() };
             return Ok((
-                "python".to_string(),
+                python,
                 vec![script.to_string_lossy().into_owned()],
                 cand_dir,
             ));
         }
     }
 
-    Err("Could not locate fg-slim-worker.exe or main.py next to FG-Slim.exe".to_string())
+    Err("FG-Slim's other files are missing. If you opened it from inside a zip, extract the whole \
+         folder first."
+        .to_string())
 }
 
 fn make_command(extra_args: &[String]) -> Result<Command, String> {
@@ -191,7 +215,7 @@ fn make_command(extra_args: &[String]) -> Result<Command, String> {
 pub fn spawn_scan_all(tx: Sender<BackendMsg>, ctx: egui::Context) {
     thread::spawn(move || {
         let args = vec!["--scan-all".to_string(), "--json".to_string()];
-        let res = (|| -> Result<Vec<GameFull>, String> {
+        let res = (|| -> Result<Library, String> {
             let out = make_command(&args)?
                 .output()
                 .map_err(|e| format!("Failed to launch backend: {e}"))?;
@@ -200,42 +224,15 @@ pub fn spawn_scan_all(tx: Sender<BackendMsg>, ctx: egui::Context) {
                 return Err(format!("Backend exited {}: {}", out.status, err.trim()));
             }
             let stdout = String::from_utf8_lossy(&out.stdout);
-            let parsed: ScanAllPayload = serde_json::from_str(stdout.trim())
-                .map_err(|e| format!("Invalid JSON from --scan-all: {e}\n{stdout}"))?;
-            Ok(parsed.games)
+            serde_json::from_str(stdout.trim())
+                .map_err(|e| format!("Invalid JSON from --scan-all: {e}\n{stdout}"))
         })();
         let _ = tx.send(BackendMsg::AllScanned(res));
         ctx.request_repaint();
     });
 }
 
-pub fn spawn_scan(game_id: String, tx: Sender<BackendMsg>, ctx: egui::Context) {
-    thread::spawn(move || {
-        let args = vec![
-            "--game".to_string(),
-            game_id.clone(),
-            "--scan".to_string(),
-            "--json".to_string(),
-        ];
-        let res = (|| -> Result<ScanPayload, String> {
-            let out = make_command(&args)?
-                .output()
-                .map_err(|e| format!("Failed to launch scan: {e}"))?;
-            if !out.status.success() {
-                let err = String::from_utf8_lossy(&out.stderr);
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                return Err(format!("Scan failed: {} {}", stdout.trim(), err.trim()));
-            }
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            serde_json::from_str::<ScanPayload>(stdout.trim())
-                .map_err(|e| format!("Invalid JSON from --scan: {e}\n{stdout}"))
-        })();
-        let _ = tx.send(BackendMsg::ScanLoaded { game_id, res });
-        ctx.request_repaint();
-    });
-}
-
-fn run_stream_op_sync<F>(args: &[String], mut on_progress: F) -> Result<(String, u64, bool, u64), String>
+fn run_worker<F>(args: &[String], mut on_progress: F) -> Result<Finished, String>
 where
     F: FnMut(u64, u64, String),
 {
@@ -247,7 +244,7 @@ where
         .take()
         .ok_or_else(|| "Missing stdout pipe".to_string())?;
     let reader = BufReader::new(stdout);
-    let mut final_res: Option<Result<(String, u64, bool, u64), String>> = None;
+    let mut final_res: Option<Result<Finished, String>> = None;
 
     for line in reader.lines() {
         let line = match line {
@@ -268,14 +265,7 @@ where
                     total,
                     message,
                 } => on_progress(current, total, message),
-                StreamEvent::Done {
-                    summary,
-                    new_total_bytes,
-                    has_backup,
-                    backup_bytes,
-                } => {
-                    final_res = Some(Ok((summary, new_total_bytes, has_backup, backup_bytes)));
-                }
+                StreamEvent::Done(res) => final_res = Some(Ok(res)),
                 StreamEvent::Error { error } => {
                     final_res = Some(Err(error));
                 }
@@ -297,132 +287,22 @@ where
     Err("Operation finished without result payload.".to_string())
 }
 
-fn spawn_stream_op(
-    game_id: String,
-    args: Vec<String>,
-    tx: Sender<BackendMsg>,
-    ctx: egui::Context,
-) {
-    thread::spawn(move || {
-        let tx_prog = tx.clone();
-        let ctx_prog = ctx.clone();
-        let res = run_stream_op_sync(&args, |current, total, message| {
-            let _ = tx_prog.send(BackendMsg::Progress {
-                current,
-                total,
-                message,
-            });
-            ctx_prog.request_repaint();
-        });
-        let _ = tx.send(BackendMsg::OpDone { game_id, res });
-        ctx.request_repaint();
-    });
+pub fn game_args(id: &str, action: &str) -> Vec<String> {
+    ["--game", id, "--json", action].map(str::to_owned).to_vec()
 }
 
-pub fn spawn_apply(
-    game_id: String,
-    options: Vec<String>,
-    keep_backup: bool,
-    tx: Sender<BackendMsg>,
-    ctx: egui::Context,
-) {
-    let mut args = vec![
-        "--game".to_string(),
-        game_id.clone(),
-        "--apply".to_string(),
-        "--options".to_string(),
-        options.join(","),
-        "--json".to_string(),
-    ];
-    if !keep_backup {
-        args.push("--no-backup".to_string());
-    }
-    spawn_stream_op(game_id, args, tx, ctx);
-}
-
-pub fn spawn_batch_apply(
-    jobs: Vec<(String, String, Vec<String>)>,
-    keep_backup: bool,
-    tx: Sender<BackendMsg>,
-    ctx: egui::Context,
-) {
+/// Runs the worker once per list of arguments, one after the other.
+pub fn spawn_work(work: Vec<Vec<String>>, tx: Sender<BackendMsg>, ctx: egui::Context) {
     thread::spawn(move || {
-        let game_total = jobs.len();
-        let mut summaries = Vec::new();
-        let mut errors = Vec::new();
-
-        for (idx, (game_id, game_name, options)) in jobs.into_iter().enumerate() {
-            let mut args = vec![
-                "--game".to_string(),
-                game_id,
-                "--apply".to_string(),
-                "--options".to_string(),
-                options.join(","),
-                "--json".to_string(),
-            ];
-            if !keep_backup {
-                args.push("--no-backup".to_string());
-            }
-            let _ = tx.send(BackendMsg::BatchProgress {
-                game_index: idx + 1,
-                game_total,
-                game_name: game_name.clone(),
-                current: 0,
-                total: 1,
-                message: format!("Starting {game_name}..."),
+        for (index, args) in work.iter().enumerate() {
+            let res = run_worker(args, |current, total, message| {
+                let _ = tx.send(BackendMsg::Step { index, current, total, message });
+                ctx.request_repaint();
             });
+            let _ = tx.send(BackendMsg::GameDone { index, res });
             ctx.request_repaint();
-
-            let tx_p = tx.clone();
-            let ctx_p = ctx.clone();
-            let gname_p = game_name.clone();
-            match run_stream_op_sync(&args, |current, total, message| {
-                let _ = tx_p.send(BackendMsg::BatchProgress {
-                    game_index: idx + 1,
-                    game_total,
-                    game_name: gname_p.clone(),
-                    current,
-                    total,
-                    message,
-                });
-                ctx_p.request_repaint();
-            }) {
-                Ok((summary, _, _, _)) => summaries.push(summary),
-                Err(e) => errors.push(format!("{game_name}: {e}")),
-            }
         }
-
-        let _ = tx.send(BackendMsg::BatchDone { summaries, errors });
+        let _ = tx.send(BackendMsg::AllDone);
         ctx.request_repaint();
     });
-}
-
-pub fn spawn_restore(game_id: String, tx: Sender<BackendMsg>, ctx: egui::Context) {
-    let args = vec![
-        "--game".to_string(),
-        game_id.clone(),
-        "--restore".to_string(),
-        "--json".to_string(),
-    ];
-    spawn_stream_op(game_id, args, tx, ctx);
-}
-
-pub fn spawn_delete_backup(game_id: String, tx: Sender<BackendMsg>, ctx: egui::Context) {
-    let args = vec![
-        "--game".to_string(),
-        game_id.clone(),
-        "--delete-backup".to_string(),
-        "--json".to_string(),
-    ];
-    spawn_stream_op(game_id, args, tx, ctx);
-}
-
-pub fn spawn_apply_launch_options(game_id: String, tx: Sender<BackendMsg>, ctx: egui::Context) {
-    let args = vec![
-        "--game".to_string(),
-        game_id.clone(),
-        "--apply-launch-options".to_string(),
-        "--json".to_string(),
-    ];
-    spawn_stream_op(game_id, args, tx, ctx);
 }
