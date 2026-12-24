@@ -139,11 +139,16 @@ GROUPS: Dict[str, _Group] = {
     "endcards": _Group("Blank Old End Cards", "End card pictures", "black", 0.98, True),
     # Only music is ever silenced: World Tour and commentary banks hold sounds that fights need.
     "wt_music": _Group("Silence World Tour Music", "World Tour city and cutscene music", "silence", 0.97, True),
+    "music_off": _Group("Remove Music", "Stage, fighter and menu songs", "silence", 0.99, False),
     "wt_chars": _Group("Blank World Tour Characters", "World Tour character textures", "black", 0.95, False),
     "avatar": _Group("Blank Avatar Gear", "Avatar clothing textures", "black", 0.93, False),
     "stages": _Group("Halve Stage Textures", "Drop the largest texture size", "half", 0.69, False),
     "fighters": _Group("Halve Fighter Textures", "Drop the largest texture size", "half", 0.69, False),
 }
+
+
+# Many songs are in the archive once for the fights and again for the jukebox or World Tour.
+_MUSIC = {"old_music", "wt_music", "music_off"}
 
 
 @dataclass
@@ -227,8 +232,13 @@ def _parts(game_dir: Path) -> List[_Part]:
             group = groups.get(lower)
             if group is None or lower in keep or size < _MIN_PART or off + size > limit:
                 continue
-            if off in seen or any(groups.get(u) != group or u in keep for u in users[off]):
-                continue  # done, or shared with a file that must stay
+            shared = {None if u in keep else groups.get(u) for u in users[off]}
+            if len(shared) > 1 and shared <= _MUSIC:
+                group = "music_off"  # goes silent only when all music does
+            elif shared != {group}:
+                continue  # shared with a file that must stay
+            if off in seen:
+                continue
             seen.add(off)
             f.seek(off + size - len(DONE))
             if f.read(len(DONE)) != DONE:

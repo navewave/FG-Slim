@@ -9,6 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
+from fg_slim.core import silence
 from fg_slim.core.base import GameModule, PakBakMixin, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_mp4_bytes
 from fg_slim.core.pak_io import OodleCodec, PakEntryMeta, PakReader, PakWriter, find_oodle_dll, is_rewritten_entry
@@ -40,11 +41,25 @@ OPTIONAL_UI_PREFIXES = (
 )
 
 # These have to unpack textures first.
-NEEDS_OODLE = {"ui_optional", "resize_ui", "resize_ui_bc1", "mipdrop_stages", "mipdrop_chara"}
+NEEDS_OODLE = {"music_off", "ui_optional", "resize_ui", "resize_ui_bc1", "mipdrop_stages", "mipdrop_chara"}
 
 
 def _is_safe_omit(path_lower: str) -> bool:
     return not ("mpc_" in path_lower or "parametercollection" in path_lower)
+
+
+def _is_song(m: PakEntryMeta) -> bool:
+    """A song that still has its sound (a silent one packs to a fraction of its size). The story's
+    ending song is stored in another way and stays."""
+    pl = m.path.lower()
+    return (
+        pl.startswith("red/content/audio/bgm/") or (pl.startswith("red/content/audio/minigame/") and "bgm" in pl)
+    ) and pl.endswith(".uexp") and "bgm_rpg_ending_gbvs2" not in pl and m.uncomp_size > 32768 and m.comp_size * 4 > m.uncomp_size
+
+
+def _silent_song(uexp: bytes) -> bytes:
+    at = uexp.find(b"OggS")
+    return (silence.ogg(uexp, at) if at >= 0 else None) or uexp
 
 
 def _quality_category(path_lower: str) -> str:
@@ -174,6 +189,9 @@ class GBVSRModule(PakBakMixin, GameModule):
                 elif pl.startswith("red/content/chara/") and pl.endswith((".uasset", ".uexp", ".ubulk")):
                     sizes["mipdrop_chara"] += int(m.comp_size * 0.65); counts["mipdrop_chara"] += 1
 
+                if _is_song(m):
+                    sizes["music_off"] += int(m.comp_size * 0.97); counts["music_off"] += 1
+
                 if "/voice/" in pl or "/audio/" in pl:
                     if "/eng/" in pl or "_eng." in pl:
                         sizes["voice_eng"] += m.comp_size; counts["voice_eng"] += 1
@@ -197,6 +215,7 @@ class GBVSRModule(PakBakMixin, GameModule):
             SlimOption("partner_navi", "Remove Partner Commentary", "Audio/PraiseNavi", False, sizes["partner_navi"], counts["partner_navi"]),
             SlimOption("voice_eng", "Remove English Voices", "Drop ENG voice & narration files", False, sizes["voice_eng"], counts["voice_eng"], aggressive=False),
             SlimOption("voice_jpn", "Remove Japanese Voices", "Drop JPN voice & narration files", False, sizes["voice_jpn"], counts["voice_jpn"]),
+            SlimOption("music_off", "Remove Music", "Every song in Audio/BGM plays as silence", False, sizes["music_off"], counts["music_off"]),
         ]
         usable = find_oodle_dll() is not None
         return ScanResult(
@@ -227,6 +246,8 @@ class GBVSRModule(PakBakMixin, GameModule):
 
             for m in reader.iter_entries():
                 act = _classify(m.path, selected_ids)
+                if act == "keep" and "music_off" in selected_ids and _is_song(m):
+                    act = "silence"
                 if act == "omit":
                     continue
                 if act in ("stub_ui", "resize_ui", "mipdrop"):
@@ -244,6 +265,8 @@ class GBVSRModule(PakBakMixin, GameModule):
             for path, m, act in passthrough:
                 if act == "stub_mp4":
                     writer.write_new_entry(path, dummy_mp4, compress=False)
+                elif act == "silence":
+                    writer.write_new_entry(path, _silent_song(reader.read_entry_data(m)), compress=True)
                 else:
                     writer.write_raw_entry(path, reader.read_raw_entry_slice(m), m)
                 done += 1

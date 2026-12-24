@@ -17,12 +17,13 @@ import json
 import os
 import struct
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, List, Set, Tuple
 
 from Crypto.Cipher import AES
 
-from fg_slim.core import sparse
+from fg_slim.core import silence, sparse
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_mp4_bytes
 from fg_slim.core.steam import dir_size_bytes, new_archive
@@ -56,6 +57,29 @@ AUDIO_PACKS = {
     ),
 }
 AUDIO_PAK = "pakchunk1-WindowsNoEditor.pak"
+# Packs that hold songs between other sounds: (packed size as a share of the full size, share of
+# the packed size that is music).
+MUSIC_PACKS = {
+    "pakchunk0-WindowsNoEditor.pak": {"KOFXV/Content/WwiseAudio/Windows/orange_launch.pck": (0.71, 0.60)},
+    AUDIO_PAK: {
+        f"WwiseAudio/Windows/{name}.pck": shares
+        for name, shares in {
+            "day1": (0.67, 0.27),
+            "orange_d13": (0.80, 0.33),
+            "orange_d15": (0.87, 0.18),
+            "orange_d16": (0.89, 0.60),
+            "orange_d17": (0.92, 0.74),
+            "orange_d18": (0.90, 0.79),
+            "orange_d20": (0.84, 0.23),
+            "orange_d21": (0.90, 0.40),
+            "orange_dlc1": (0.91, 0.73),
+            "orange_dlc2": (0.90, 0.43),
+            "orange_dlc3": (0.86, 0.53),
+            "orange_dlc4": (0.90, 0.67),
+            "orange_season3": (0.87, 0.50),
+        }.items()
+    },
+}
 _BLOCK = 65536
 _TRIMMED = "trimmed_paks.json"
 
@@ -335,6 +359,11 @@ def _repack_pak0_stub_movies(
             sig_path.unlink()
 
     os.replace(tmp_path, pak_path)
+    known = _load_trimmed(game_dir)
+    if keep_backup and pak_path.name in known:
+        # Parts saved before belong to the archive just moved to the backup folder.
+        known[pak_path.name].append(_tail_id(pak_path))
+        (bdir / _TRIMMED).write_text(json.dumps(known), encoding="utf-8")
     return saved_bytes
 
 
@@ -369,6 +398,41 @@ def blank_audio_pack(data: bytes) -> bytes:
             else:
                 d[start : start + size] = bytes(size)
     return bytes(d)
+
+
+def silence_songs(data: bytes) -> bytes:
+    """The same Wwise file package with every long stereo recording silent. Voices and effects
+    are mono or short."""
+    d = bytearray(data)
+    tag, header, version, langs, banks, _streams, _external = struct.unpack_from("<4s6I", d, 0)
+    if tag != b"AKPK" or version != 1:
+        raise ValueError("Unexpected audio pack layout.")
+    table = 28 + langs + banks
+    (count,) = struct.unpack_from("<I", d, table)
+    for i in range(count):
+        _id, unit, size, block, _lang = struct.unpack_from("<5I", d, table + 4 + i * 20)
+        start = unit * block
+        if start < header + 8 or start + size > len(d):
+            raise ValueError("Unexpected audio pack layout.")
+        head = silence.parse_wem(bytes(d[start : start + 512]), size)
+        if head and head.channels > 1 and head.seconds >= 45:
+            new = silence.wem(bytes(d[start : start + size]))
+            if new:
+                d[start : start + size] = new
+    return bytes(d)
+
+
+def _music_packs(pak: Path) -> Dict[str, int]:
+    """The packs of this archive that still have their songs, with what silencing them frees."""
+    packs = MUSIC_PACKS.get(pak.name, {})
+    out: Dict[str, int] = {}
+    if pak.is_file():
+        for e in _parse_pak0_index(pak)["entries"]:
+            if e["path"] in packs and e["comp_idx"]:
+                usual, music = packs[e["path"]]
+                if e["orig_csz"] / max(1, e["orig_unc"]) > usual * (1 - music / 2):
+                    out[e["path"]] = int(e["orig_csz"] * music)
+    return out
 
 
 def _read_entry(pak_path: Path, path: str) -> bytes:
@@ -406,12 +470,12 @@ def _replace_in_place(pak_path: Path, make: Dict[str, Callable[[bytes], bytes]],
             raise ValueError(f"{path} can't be replaced in place.")
         head = 52 + count * 16 + 5
         body, blocks, sizes = bytearray(), bytearray(), []
-        for at in range(0, len(new), _BLOCK):
-            packed = zlib.compress(new[at : at + _BLOCK], 9)
-            start = head + len(body)
-            blocks += struct.pack("<QQ", start, start + len(packed))
-            sizes.append(len(packed))
-            body += _aes_enc(packed)
+        with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 2)) as pool:
+            for packed in pool.map(lambda at: zlib.compress(new[at : at + _BLOCK], 9), range(0, len(new), _BLOCK)):
+                start = head + len(body)
+                blocks += struct.pack("<QQ", start, start + len(packed))
+                sizes.append(len(packed))
+                body += _aes_enc(packed)
         with open(pak_path, "rb") as f:
             f.seek(e["orig_off"])
             header = f.read(head)
@@ -441,7 +505,8 @@ def _replace_in_place(pak_path: Path, make: Dict[str, Callable[[bytes], bytes]],
 
     bdir = game_dir / BACKUP_DIR
     backup = None
-    if keep_backup:
+    # If the whole original is kept already, undo doesn't need these parts of the rewritten one.
+    if keep_backup and not (bdir / pak_path.relative_to(game_dir)).is_file():
         backup = bdir / pak_path.relative_to(game_dir)
         backup = backup.with_name(backup.name + ".ranges")
         backup.parent.mkdir(parents=True, exist_ok=True)
@@ -542,6 +607,12 @@ class KOFXVModule(GameModule):
                 if e and e["orig_csz"] > e["orig_unc"] // 20:  # a blanked one is far smaller
                     opts.append(SlimOption(option, label, desc, False, e["orig_csz"], 1))
 
+        songs = [size for name in MUSIC_PACKS for size in _music_packs(pdir / name).values()]
+        if songs:
+            opts.append(
+                SlimOption("music_off", "Remove Music", "Every stage, fighter and menu song plays as silence", False, sum(songs), len(songs))
+            )
+
         return ScanResult(
             dir_size_bytes(game_dir),
             opts,
@@ -559,11 +630,15 @@ class KOFXVModule(GameModule):
             AUDIO_PACKS[o.id][0]: blank_audio_pack
             for o in self.scan(game_dir).options if o.id in AUDIO_PACKS and o.id in selected_ids
         }
-        if audio:
-            if progress_cb:
-                progress_cb(1, 1, "Silencing extra music")
-            _replace_in_place(pdir / AUDIO_PAK, audio, game_dir, keep_backup)
-            did = True
+        for name in MUSIC_PACKS:
+            make = dict(audio) if name == AUDIO_PAK else {}
+            if "music_off" in selected_ids:
+                make.update(dict.fromkeys(_music_packs(pdir / name), silence_songs))
+            if make:
+                if progress_cb:
+                    progress_cb(1, 1, "Silencing extra music" if "music_off" not in selected_ids else "Silencing music")
+                _replace_in_place(pdir / name, make, game_dir, keep_backup)
+                did = True
 
         if "optional_textures" in selected_ids:
             for name in OPTIONAL_PAKS:

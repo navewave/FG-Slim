@@ -25,7 +25,7 @@ SC6_AES_KEY = b"QyNTD(BsaNlg_)q2uO96blfz%tNCy#.gKo*y7JpYe6U(TL,M#~88Pkqs/l0~x,gc
 KEEP_MOVIES = {"title_head.mp4", "title_loop.mp4"}
 # One of the game's own placeholder sound files: valid, with nothing in it.
 EMPTY_ACB = "SoulcaliburVI/Content/Sound/_resource/Voice/JP/Story_Voice/Dramatic_Voice/J_VO_EM_003.acb"
-ACB_KEYS = ("story_demos", "gallery_museum", "voice_eng", "voice_jpn")
+ACB_KEYS = ("story_demos", "gallery_museum", "voice_eng", "voice_jpn", "music_off")
 COLOR_MAX, DETAIL_MAX = 1024, 512
 DETAIL_MAPS = {"SRMA", "SRHA", "MR", "AO", "NRM", "NML", "N", "NORMAL"}
 # What the texture caps free, as a share of all .ubulk data (most of the rest sits in .uexp files).
@@ -48,6 +48,8 @@ def _sound_kind(path: str) -> Optional[str]:
         return "story_demos"
     if "gallery" in fl or "museum" in fl or "bgm_dlc_sc" in fl:
         return "gallery_museum"
+    if "/sound/_resource/bgm" in fl:
+        return "music_off"
     if "/sound/_resource/voice/us/" in fl:
         return "voice_eng"
     if "/sound/_resource/voice/jp/" in fl:
@@ -224,6 +226,14 @@ class SC6Module(GameModule):
                         "Japanese battle voices become silent",
                         False,
                         sounds["voice_jpn"],
+                        1.0,
+                    ),
+                    (
+                        "music_off",
+                        "Remove Music",
+                        "Every stage and menu song becomes silent",
+                        False,
+                        sounds["music_off"],
                         1.0,
                     ),
                 ):

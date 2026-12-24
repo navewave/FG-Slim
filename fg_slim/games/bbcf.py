@@ -28,12 +28,14 @@ _MEDIA = {
     "story_arcade": tuple(f"Story_arcade/{d}/" for d in ("Image", "BG", "Voice", "SE", "CG"))
     + ("Sound/Voice/arcade/", "ETC/ending_char"),
     "gallery": ("Gallery/",),
+    "music_off": ("Sound/BGM/",),
     "sound_extras": ("Sound/Interview/", "Sound/BGM_End/"),
 }
 _KEEP = "Gallery/_data/"
 # Second byte of our zlib data (best compression). The game's own files have 0x5e there.
 _OURS = 0xDA
 _SILENCE = 2048  # bytes; one mono 16-bit 48 kHz clip
+_SONG_RATE = 8000
 _SILENT_FORMAT = 1 << 31 | 2 << 23 | 48000 << 5 | 1 << 2
 
 
@@ -58,15 +60,31 @@ def _silent_bank(bank: bytes) -> bytes:
     return bytes(out) + bytes(_SILENCE)
 
 
-def _emptied(data: bytes) -> bytes:
+def _silent_song(bank: bytes) -> bytes:
+    """A song's bank with raw silence of the same length instead of its xWMA sound."""
+    count, _, clips, wave = _bank_parts(bank)
+    out, longest = bytearray(bank[:wave]), 0
+    for i in range(count):
+        at = clips + i * 24
+        head, fmt = struct.unpack_from("<2I", bank, at)
+        seconds = (head >> 4) / max(1, fmt >> 5 & 0x3FFFF)
+        samples = int(_SONG_RATE * (seconds if 1 <= seconds <= 1200 else 60))
+        longest = max(longest, samples * 2)
+        quiet = 1 << 31 | 2 << 23 | _SONG_RATE << 5 | 1 << 2
+        struct.pack_into("<6I", out, at, samples << 4 | head & 15, quiet, 0, samples * 2, 0, 0)
+    struct.pack_into("<I", out, 12 + 36, longest)
+    return bytes(out) + bytes(longest)
+
+
+def _emptied(data: bytes, song: bool = False) -> bytes:
     """One file inside a pack, and the packs inside that, without its picture or sound."""
     kind = data[:4]
     if kind == b"FPAC":
-        return _rebuild(data, _emptied)
+        return _rebuild(data, lambda d: _emptied(d, song))
     if kind == b"HIP\0":
         return _empty_picture(data)
     if kind == b"WBND":
-        return _silent_bank(data)
+        return _silent_song(data) if song else _silent_bank(data)
     if kind == b"OggS":
         return get_silent_ogg_bytes()
     return data
@@ -80,7 +98,7 @@ def _shrink_file(job: Tuple[Path, Path, str, bool]) -> bool:
     elif option != "digital_extras":
         try:
             raw = path.read_bytes()
-            new = _pack(_emptied(_unpack(raw)))
+            new = _pack(_emptied(_unpack(raw), option == "music_off"))
         except (ValueError, struct.error, zlib.error):
             return False  # not laid out as expected
         if len(new) >= len(raw):
@@ -154,9 +172,10 @@ class BBCFModule(GameModule):
             ("gallery", "Blank Gallery Art Packs", "Empty pictures in data/Gallery/ (keeps _data/)"),
             ("sound_extras", "Silence Interviews & Ending BGMs", "Silent sound in data/Sound/{Interview,BGM_End}"),
             ("digital_extras", "Remove Digital Extras", "Remove MemorialBook PDF & Soundtrack MP3s"),
+            ("music_off", "Remove Music", "Every song in data/Sound/BGM plays as silence"),
         ]
         opts = [
-            SlimOption(oid, label, desc, True, sum(p.stat().st_size for p in groups[oid]), len(groups[oid]))
+            SlimOption(oid, label, desc, oid != "music_off", sum(p.stat().st_size for p in groups[oid]), len(groups[oid]))
             for oid, label, desc in meta
             if oid in groups
         ]

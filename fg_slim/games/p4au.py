@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import struct
 from pathlib import Path
-from typing import Callable, Dict, List, Set
+from typing import Callable, Dict, List, Optional, Set
 
-from fg_slim.core import compact
+from fg_slim.core import compact, silence
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_wmv_bytes
 from fg_slim.core.steam import dir_size_bytes
@@ -140,6 +141,16 @@ def _emptied(raw: bytes, option: str) -> bytes:
     return _xor(pac, start)
 
 
+def _silent_song(raw: bytes) -> Optional[bytes]:
+    """A music file at its full length, but silent."""
+    start = _FPAC_SIGS.get(raw[:4])
+    try:
+        pac = _rebuild(_xor(raw, start), lambda d: silence.wave_bank(d) if d[:4] == b"WBND" else d)
+    except (TypeError, ValueError, struct.error):
+        return None  # not laid out as expected
+    return _xor(pac, start) if len(pac) == len(raw) else None
+
+
 def _is_emptied(pac: bytes, option: str) -> bool:
     header_size = struct.unpack_from("<I", pac, 4)[0]
     if option == "story_gallery_art":
@@ -170,6 +181,8 @@ def _classify(file_name: str, raw: bytes) -> str:
             if option == "story_gallery_art" and not low.endswith(".hip"):
                 return ""  # the gallery's own list
             return option
+    if re.match(r"\d+_.*\.x[ws]b$", low):  # voices and effects never start with a number
+        return "music_off"
     # Audio is compressed already.
     return "" if low.endswith((".xwb", ".xsb")) or low == "snd.pac" else "compact"
 
@@ -188,7 +201,9 @@ def _find_groups(game_dir: Path) -> Dict[str, List[Path]]:
         except OSError:
             continue
         option = _classify(p.name, raw)
-        if option not in ("", "movies", "compact") and _is_emptied(_decode(raw), option):
+        if option == "music_off" and compact.is_compressed(p):
+            continue  # a silent one always is
+        if option not in ("", "movies", "compact", "music_off") and _is_emptied(_decode(raw), option):
             continue
         if option != "compact" and p.stat().st_size <= 16384:
             continue  # already a stub, or too small to matter
@@ -215,6 +230,8 @@ class P4AUModule(GameModule):
             ("voice_eng", "Silence English Battle Voices", "Replace data/sound/voice_eng/ packs with silent banks", False, False),
             ("voice_jpn", "Silence Japanese Battle Voices", "Replace data/sound/voice/ packs with silent banks", False, True),
         ]
+        if compact.supported():
+            meta.append(("music_off", "Remove Music", "Every song in data/sound/bgm plays as silence", False, True))
         opts: List[SlimOption] = []
         for oid, label, desc, default, aggressive in meta:
             files = groups.get(oid, [])
@@ -247,6 +264,13 @@ class P4AUModule(GameModule):
             p.write_bytes(new)
             if progress_cb and (idx % 50 == 0 or idx == len(work)):
                 progress_cb(idx, len(work), f"Processing {p.name}")
+
+        if "music_off" in selected_ids and compact.supported():
+            songs = groups.get("music_off", [])
+            for idx, p in enumerate(songs, 1):
+                silence.shrink_file(p, _silent_song(p.read_bytes()), bdir / p.relative_to(game_dir) if keep_backup else None)
+                if progress_cb and (idx % 10 == 0 or idx == len(songs)):
+                    progress_cb(idx, len(songs), f"Silencing {p.name}")
 
         if "compact" in selected_ids:
             compact.compress_files(groups.get("compact", []), progress_cb)

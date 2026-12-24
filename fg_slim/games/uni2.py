@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Set
 
-from fg_slim.core import compact
+from fg_slim.core import compact, silence
 from fg_slim.core.base import GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_wmv_bytes
 from fg_slim.core.steam import dir_size_bytes
@@ -143,6 +143,19 @@ COMPACT_SAVINGS = {
 }
 
 
+def _songs(game_dir: Path) -> List[Path]:
+    """The loose Ogg files in d/, which are all music; silent ones are compressed."""
+    out: List[Path] = []
+    d_dir = game_dir / "d"
+    for p in sorted(d_dir.iterdir()) if d_dir.is_dir() else []:
+        if p.is_file() and p.stat().st_size > 65536:
+            with open(p, "rb") as f:
+                is_song = f.read(4) == b"OggS"
+            if is_song and not compact.is_compressed(p):
+                out.append(p)
+    return out
+
+
 def _compact_targets(game_dir: Path) -> List[Path]:
     return [p for n in COMPACT_SAVINGS if (p := game_dir / "d" / n).is_file() and p.stat().st_size]
 
@@ -185,13 +198,18 @@ class UNI2Module(GameModule):
                     len(movies),
                 )
             )
+        songs = _songs(game_dir) if compact.supported() else []
+        if songs:
+            size = sum(p.stat().st_size for p in songs)
+            opts.append(SlimOption("music_off", "Remove Music", "Every song plays as silence", False, size, len(songs)))
         opts += compact.option(_compact_targets(game_dir), lambda p: COMPACT_SAVINGS[p.name])
         return ScanResult(dir_size_bytes(game_dir), opts, notes="Unencrypted French-Bread d/ archives parsed via folder index headers.")
 
     def apply(self, game_dir: Path, selected_ids: Set[str], keep_backup: bool = True, progress_cb: ProgressCb = None) -> str:
         arcs = [a for a in _scan_uni2_archives(game_dir) if a.category in selected_ids]
         movies = _find_wmv_movies(game_dir) if "movies" in selected_ids else []
-        total_steps = len(arcs) + len(movies)
+        songs = _songs(game_dir) if "music_off" in selected_ids and compact.supported() else []
+        total_steps = len(arcs) + len(movies) + len(songs)
         if total_steps == 0 and "compact" not in selected_ids:
             return "Nothing selected."
 
@@ -216,6 +234,13 @@ class UNI2Module(GameModule):
                 p.write_bytes(wmv_stub)
                 if progress_cb:
                     progress_cb(step, total_steps, f"Stubbing {p.name}")
+
+        for p in songs:
+            step += 1
+            backup = game_dir / "_fg_slim_backup" / p.relative_to(game_dir) if keep_backup else None
+            silence.shrink_file(p, silence.ogg(p.read_bytes()), backup)
+            if progress_cb:
+                progress_cb(step, total_steps, f"Silencing {p.name}")
 
         if "compact" in selected_ids:
             compact.compress_files(_compact_targets(game_dir), progress_cb)

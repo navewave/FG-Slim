@@ -17,7 +17,7 @@ import os
 from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
-from fg_slim.core import applied, sparse, ue4_pak
+from fg_slim.core import applied, silence, sparse, ue4_pak
 from fg_slim.core.base import GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_mp4_bytes
 from fg_slim.core.steam import dir_size_bytes
@@ -49,6 +49,36 @@ def _movies(pak: ue4_pak.Pak) -> List[ue4_pak.Entry]:
 
 def _other_languages(pak: ue4_pak.Pak) -> List[ue4_pak.Entry]:
     return [e for e in pak.entries if "/L10N/" in e.path and "/L10N/en-US/" not in e.path]
+
+
+def _music(pak: ue4_pak.Pak) -> List[ue4_pak.Entry]:
+    """The songs that still have their sound: what the bgm sound banks play, and long stereo
+    recordings that no bank plays at all."""
+    clips = {}
+    songs: Set[str] = set()
+    known: Set[str] = set()
+    out = []
+    with open(pak.path, "rb") as f:
+        for e in pak.entries:
+            folder, _, name = e.path.rpartition("/")
+            if "/WwiseAudio/Windows" not in folder:
+                continue
+            if name.endswith(".wem"):
+                clips[name[:-4]] = e
+            elif name.endswith(".txt"):  # Wwise's own list of what is in a bank
+                raw = pak.read(f, e)
+                text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "latin-1")
+                ids = {part[1] for line in text.splitlines() if len(part := line.split("\t")) > 2}
+                known |= ids
+                if name.lower().startswith("bgm"):
+                    songs |= ids
+        for clip, e in clips.items():
+            if e.usz < 1_000_000 or (e.cm and e.csz * 20 < e.usz) or (clip in known and clip not in songs):
+                continue
+            head = silence.parse_wem(pak.read(f, e)[:512], e.usz)
+            if head and head.channels > 1 and (clip in songs or head.seconds >= 45):
+                out.append(e)
+    return out if known else []
 
 
 def _packable(pak: ue4_pak.Pak) -> List[ue4_pak.Entry]:
@@ -105,13 +135,16 @@ def _rewrite(path: Path, game_dir: Path, selected: Set[str], keep_backup: bool, 
     pack = "compact" in selected and bool(_packable(pak)) and not applied.is_marked(game_dir, "compact", path)
     # An archive that was compressed before stays that way.
     had_pack = applied.is_marked(game_dir, "compact", path)
-    if not (dropped or movies or textures or pack):
+    songs = _music(pak) if "music_off" in selected else []
+    if not (dropped or movies or textures or pack or songs):
         return False
 
     jobs = _file_jobs(pak, dropped, textures, pack or had_pack)
     stub = get_dummy_mp4_bytes()
     for e in movies:
         jobs[e.path] = ([e], lambda _read, e=e: [(e.path, stub)])
+    for e in songs:
+        jobs[e.path] = ([e], lambda read, e=e: [(e.path, silence.wem(d := read(e)) or d)])
     tmp = path.with_suffix(".pak.tmp")
     pak.rewrite(tmp, jobs, dropped, progress_cb)
     bak = game_dir / "_fg_slim_backup" / path.relative_to(game_dir)
@@ -142,7 +175,7 @@ class SamShoModule(GameModule):
     launch_options_note = ""
 
     def scan(self, game_dir: Path) -> ScanResult:
-        found: Dict[str, List[int]] = {k: [] for k in ("movies", "compact", "mipdrop_textures", "l10n")}
+        found: Dict[str, List[int]] = {k: [] for k in ("movies", "compact", "mipdrop_textures", "l10n", "music_off")}
         for path in _paks(game_dir):
             try:
                 pak = ue4_pak.Pak(path, SAMSHO_AES_KEY)
@@ -150,6 +183,7 @@ class SamShoModule(GameModule):
                 continue
             found["movies"] += [e.csz for e in _movies(pak)]
             found["l10n"] += [e.csz for e in _other_languages(pak)]
+            found["music_off"] += [e.csz for e in _music(pak)]
             if not applied.is_marked(game_dir, "compact", path):
                 found["compact"] += [int(e.csz * PACK_SAVING) for e in _packable(pak)]
             if not applied.is_marked(game_dir, "mipdrop_textures", path):
@@ -185,6 +219,13 @@ class SamShoModule(GameModule):
                     "l10n",
                     "Remove Other Menu Languages",
                     "Removes the translated menu pictures and text of every language but English",
+                    False,
+                    True,
+                ),
+                (
+                    "music_off",
+                    "Remove Music",
+                    "Every song plays as silence",
                     False,
                     True,
                 ),

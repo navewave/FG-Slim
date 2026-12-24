@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import struct
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
-from fg_slim.core import adpcm, compact, sparse
+from fg_slim.core import adpcm, compact, silence, sparse
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_wmv_bytes
 from fg_slim.core.steam import dir_size_bytes
@@ -131,6 +132,17 @@ def _small_bank(bank: bytes) -> bytes:
     return bytes(out + data)
 
 
+def _silent_song(path: Path) -> Optional[bytes]:
+    """A music file at its full length, but silent."""
+    raw = path.read_bytes()
+    start = _FPAC_SIGS.get(raw[:4])
+    try:
+        pac = _rebuild(_xor(raw, start), lambda d: silence.wave_bank(d) if d[:4] == b"WBND" else d)
+    except (TypeError, ValueError, struct.error):
+        return None  # not laid out as expected
+    return _xor(pac, start) if len(pac) == len(raw) else None
+
+
 def _shrunk(data: bytes, option: str) -> bytes:
     """One file inside a pack, and the packs inside that, made smaller."""
     if data[:4] == b"FPAC":
@@ -157,6 +169,9 @@ def _stand_in(path: Path, option: str) -> bytes:
 
 def _shrink_file(job: Tuple[Path, Path, str, bool]) -> Path:
     path, backup, option, keep_backup = job
+    if option == "music_off":
+        silence.shrink_file(path, _silent_song(path), backup if keep_backup else None)
+        return path
     new = get_dummy_wmv_bytes() if option == "movies" else _stand_in(path, option)
     if new:
         tmp = path.with_name(path.name + ".fgtmp")
@@ -240,7 +255,10 @@ def _find_groups(game_dir: Path) -> Dict[str, List[Path]]:
                     option = _folder(p.name, name) or ("story_voices" if "scene" in low else "")
                     if option and state in ("raw", "small"):
                         add(option, p)
-                    # Other sound files are music (small already) and effects (kept exact).
+                    # Only songs start with a number, and a silent song is always compressed.
+                    if not option and re.match(r"\d+_", low) and not compact.is_compressed(p):
+                        add("music_off", p)
+                    # Other sound files are effects (kept exact).
                     if (option or low.startswith("v")) and state == "raw":
                         add("compress_voices", p)
                     continue
@@ -273,6 +291,8 @@ class BBTAGModule(GameModule):
             ("jp_voices", "Silence Japanese Battle Voices (Optional)", "Replace data/sound/voice/ battle, subvoice & win-quote packs with silent banks", False, True),
             ("en_voices", "Silence English Battle Voices (Optional)", "Replace data/sound/voice_eng/ battle, subvoice & win-quote packs with silent banks", False, False),
         ]
+        if compact.supported():
+            meta.append(("music_off", "Remove Music", "Every song in data/sound/bgm plays as silence", False, True))
         opts: List[SlimOption] = []
         for oid, label, desc, default, aggressive in meta:
             files = groups.get(oid, [])
@@ -295,8 +315,10 @@ class BBTAGModule(GameModule):
         groups = _find_groups(game_dir)
         work: Dict[Path, str] = {}
         # Later options don't touch what an earlier one already replaces.
-        for oid in ("movies", "story_gallery_art", "story_voices", "jp_voices", "en_voices", "compress_voices"):
-            if oid in selected_ids and (oid != "compress_voices" or adpcm.available()):
+        for oid in ("movies", "story_gallery_art", "story_voices", "jp_voices", "en_voices", "compress_voices", "music_off"):
+            if oid in selected_ids and (oid != "compress_voices" or adpcm.available()) and (
+                oid != "music_off" or compact.supported()
+            ):
                 for p in groups.get(oid, []):
                     work.setdefault(p, oid)
         packable = [p for p in groups.get("compact", []) if "compact" in selected_ids and not compact.is_compressed(p)]

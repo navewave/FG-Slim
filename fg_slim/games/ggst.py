@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO, Callable, Dict, Iterator, List, Set, Tuple
 
-from fg_slim.core import pak_v9, ue425_textures
+from fg_slim.core import pak_v9, silence, ue425_textures
 from fg_slim.core.base import GameModule, PakBakMixin, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.history import NOTHING
 from fg_slim.core.movie_ops import get_ggst_mp4_bytes
@@ -21,6 +21,7 @@ from fg_slim.core.steam import require_space_for
 
 GGST_AES_KEY = bytes.fromhex("3D96F3E41ED4B90B6C96CA3B2393F8911A5F6A48FE71F54B495E8F1AFD94CD73")
 MOVIES = "tier_2"
+MUSIC = "tier_5"
 
 
 def _voices(lang: str) -> str:
@@ -62,10 +63,10 @@ FILES: Dict[str, Tuple[re.Pattern, str, str, bool]] = {
             True,
         ),
         (
-            "tier_5",
-            r"^red/content/audio/bgm/",
+            MUSIC,
+            r"^red/content/audio/bgm/.*\.uexp$",
             "Remove Background Music (BGM)",
-            "Background Music (BGM)",
+            "Every song in Audio/BGM plays as silence",
             False,
         ),
         ("voice_eng", _voices("eng"), "Remove English Voices", "English battle voices and narration", False),
@@ -103,8 +104,18 @@ def _plan(entries: List[pak_v9.PakEntry]) -> Iterator[Tuple[str, pak_v9.PakEntry
         if option == MOVIES and e.name.lower().endswith(".mp4"):
             if _movie_shrinks(e):
                 yield option, e, max(0, e.total_span - (53 + len(get_ggst_mp4_bytes())))
+        elif option == MUSIC:
+            # A silent song packs to a fraction of its size.
+            if e.uncomp_size > 32768 and e.size * 4 > e.uncomp_size:
+                yield option, e, int(e.size * 0.95)
         elif option:
             yield option, e, e.total_span
+
+
+def _silent_song(src: BinaryIO, e: pak_v9.PakEntry) -> bytes:
+    uexp = pak_v9.read_entry_data(src, e)
+    at = uexp.find(b"OggS")
+    return (silence.ogg(uexp, at) if at >= 0 else None) or uexp
 
 
 def _textures(
@@ -182,14 +193,18 @@ class GGSTModule(PakBakMixin, GameModule):
         _, _, entries = pak_v9.parse_pak(str(pak), GGST_AES_KEY)
         drop: Set[str] = set()
         replace: Dict[str, Callable[[BinaryIO], bytes]] = {}
+        compress: Set[str] = set()
         for option, e, _ in _plan(entries):
             if option not in selected_ids:
+                continue
+            if option == MUSIC:
+                replace[e.name] = lambda src, e=e: _silent_song(src, e)
+                compress.add(e.name)
                 continue
             if option == MOVIES and e.name.lower().endswith(".mp4"):
                 replace[e.name] = lambda _src: get_ggst_mp4_bytes()
             else:
                 drop.add(e.name)
-        compress: Set[str] = set()
         if limits := selected_ids & TEXTURES.keys():
             if progress_cb:
                 progress_cb(0, 0, "Looking through textures")

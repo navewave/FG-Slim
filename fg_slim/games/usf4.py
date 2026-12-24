@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Dict, List, Set
 
-from fg_slim.core import compact
+from fg_slim.core import compact, silence
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_wma_bytes, get_dummy_wmv_bytes
 from fg_slim.core.steam import dir_size_bytes
@@ -22,6 +22,7 @@ def _find_usf4_targets(game_dir: Path) -> Dict[str, List[Path]]:
         "movies_opening": [],
         "voice_eng": [],
         "voice_jpn": [],
+        "music_off": [],
         "compact": [],
     }
     for root, dirs, files in os.walk(game_dir):
@@ -36,10 +37,13 @@ def _find_usf4_targets(game_dir: Path) -> Dict[str, List[Path]]:
                 if p.stat().st_size > 16384:
                     opening = "\\opening\\" in rel or "\\credit\\" in rel or "nvidia" in pl
                     targets["movies_opening" if opening else "movies_story"].append(p)
+            elif ext == ".csb" and pl.startswith("bgm_"):
+                if not compact.is_compressed(p):  # a silent one always is
+                    targets["music_off"].append(p)
             elif ext in (".csb", ".wma") and ("sound" in rel or "voice" in rel):
                 if pl.endswith(("_e.csb", "_e.wma")) or "_eng." in pl:
                     targets["voice_eng"].append(p)
-                elif (pl.endswith(("_j.csb", "_j.wma")) or "_jpn." in pl) and not pl.startswith("bgm_"):
+                elif (pl.endswith(("_j.csb", "_j.wma")) or "_jpn." in pl):
                     targets["voice_jpn"].append(p)
             elif ext in COMPACT_SAVINGS:
                 targets["compact"].append(p)
@@ -64,6 +68,8 @@ class USF4Module(GameModule):
             ("voice_eng", "Remove English Battle Voices", "Remove *_E.csb voice files", False, False),
             ("voice_jpn", "Remove Japanese Battle Voices", "Remove *_J.csb voice files", False, True),
         ]
+        if compact.supported():
+            meta.append(("music_off", "Remove Music", "Every BGM_*.csb song plays as silence", False, True))
         for oid, label, desc, default, aggressive in meta:
             files = t[oid]
             if files:
@@ -95,6 +101,12 @@ class USF4Module(GameModule):
                 p.unlink()
             if progress_cb and (idx % 10 == 0 or idx == len(work)):
                 progress_cb(idx, len(work), f"Processing {p.name}")
+
+        if "music_off" in selected_ids and compact.supported():
+            for idx, p in enumerate(t["music_off"], 1):
+                silence.shrink_file(p, silence.adx(p.read_bytes()), bdir / p.relative_to(game_dir) if keep_backup else None)
+                if progress_cb:
+                    progress_cb(idx, len(t["music_off"]), f"Silencing {p.name}")
 
         if "compact" in selected_ids:
             compact.compress_files(t["compact"], progress_cb)
