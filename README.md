@@ -6,6 +6,8 @@ FG-Slim contains no game files. It changes your own install.
 
 ![Game sizes before and after](assets/size-comparison.svg)
 
+![Size of each game before and after](assets/size-by-game.svg)
+
 ## Supported games
 
 Street Fighter V and 6, Ultra Street Fighter IV, Guilty Gear -Strive-, Granblue Fantasy Versus: Rising, Persona 4 Arena Ultimax, Melty Blood: Type Lumina, Under Night In-Birth II, BlazBlue Centralfiction, BlazBlue: Cross Tag Battle, The King of Fighters XV, Fatal Fury: City of the Wolves, SoulCalibur VI, Samurai Shodown, Tekken 7 and Tekken 8.

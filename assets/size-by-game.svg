@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="740" viewBox="0 0 960 740" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif">
+<title>FG-Slim: size of each game, stock vs slimmed</title>
+<rect width="960" height="740" rx="16" fill="#0f1115"/>
+<text x="48" y="62" font-size="15" fill="#9c9c9c" letter-spacing="0.5">GAME BY GAME</text>
+<text x="48" y="92" font-size="22" font-weight="700" fill="#efefef">How much each game shrinks</text>
+<rect x="644" y="78" width="22" height="12" rx="3" fill="#9c9c9c" fill-opacity="0.35000000000000003"/>
+<text x="674" y="87" font-size="12" fill="#9c9c9c">stock install</text>
+<rect x="768" y="78" width="22" height="12" rx="3" fill="#efefef"/>
+<text x="798" y="87" font-size="12" fill="#9c9c9c">after FG-Slim</text>
+<text x="912" y="112" font-size="11" fill="#9c9c9c" text-anchor="end">saved</text>
+<text x="268" y="135" font-size="13" fill="#efefef" text-anchor="end">Tekken 8</text>
+<rect x="284" y="123" width="470.0" height="18" rx="4" fill="#338ced" fill-opacity="0.35000000000000003"><title>Tekken 8: 141.04 GB stock</title></rect>
+<rect x="284" y="123" width="191.7" height="18" rx="4" fill="#338ced"><title>Tekken 8: 57.54 GB after FG-Slim</title></rect>
+<text x="481.7" y="136.5" font-size="11.5" font-weight="700" fill="#efefef">58 GB</text>
+<text x="762.0" y="136.5" font-size="11.5" fill="#9c9c9c">141 GB</text>
+<text x="912" y="135" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−59%</text>
+<line x1="48" y1="150" x2="912" y2="150" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="171" font-size="13" fill="#efefef" text-anchor="end">Street Fighter 6</text>
+<rect x="284" y="159" width="327.6" height="18" rx="4" fill="#e76624" fill-opacity="0.35000000000000003"><title>Street Fighter 6: 98.30 GB stock</title></rect>
+<rect x="284" y="159" width="180.3" height="18" rx="4" fill="#e76624"><title>Street Fighter 6: 54.10 GB after FG-Slim</title></rect>
+<text x="470.3" y="172.5" font-size="11.5" font-weight="700" fill="#efefef">54 GB</text>
+<text x="619.6" y="172.5" font-size="11.5" fill="#9c9c9c">98 GB</text>
+<text x="912" y="171" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−45%</text>
+<line x1="48" y1="186" x2="912" y2="186" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="207" font-size="13" fill="#efefef" text-anchor="end">Tekken 7</text>
+<rect x="284" y="195" width="289.7" height="18" rx="4" fill="#00a888" fill-opacity="0.35000000000000003"><title>Tekken 7: 86.94 GB stock</title></rect>
+<rect x="284" y="195" width="58.7" height="18" rx="4" fill="#00a888"><title>Tekken 7: 17.61 GB after FG-Slim</title></rect>
+<text x="348.7" y="208.5" font-size="11.5" font-weight="700" fill="#efefef">18 GB</text>
+<text x="581.7" y="208.5" font-size="11.5" fill="#9c9c9c">87 GB</text>
+<text x="912" y="207" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−80%</text>
+<line x1="48" y1="222" x2="912" y2="222" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="243" font-size="13" fill="#efefef" text-anchor="end">The King of Fighters XV</text>
+<rect x="284" y="231" width="165.2" height="18" rx="4" fill="#d28e05" fill-opacity="0.35000000000000003"><title>The King of Fighters XV: 49.57 GB stock</title></rect>
+<rect x="284" y="231" width="33.6" height="18" rx="4" fill="#d28e05"><title>The King of Fighters XV: 10.07 GB after FG-Slim</title></rect>
+<text x="323.6" y="244.5" font-size="11.5" font-weight="700" fill="#efefef">10 GB</text>
+<text x="457.2" y="244.5" font-size="11.5" fill="#9c9c9c">50 GB</text>
+<text x="912" y="243" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−80%</text>
+<line x1="48" y1="258" x2="912" y2="258" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="279" font-size="13" fill="#efefef" text-anchor="end">Street Fighter V</text>
+<rect x="284" y="267" width="163.2" height="18" rx="4" fill="#c4955f" fill-opacity="0.35000000000000003"><title>Street Fighter V: 48.98 GB stock</title></rect>
+<rect x="284" y="267" width="43.6" height="18" rx="4" fill="#c4955f"><title>Street Fighter V: 13.08 GB after FG-Slim</title></rect>
+<text x="333.6" y="280.5" font-size="11.5" font-weight="700" fill="#efefef">13 GB</text>
+<text x="455.2" y="280.5" font-size="11.5" fill="#9c9c9c">49 GB</text>
+<text x="912" y="279" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−73%</text>
+<line x1="48" y1="294" x2="912" y2="294" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="315" font-size="13" fill="#efefef" text-anchor="end">Fatal Fury: City of the Wolves</text>
+<rect x="284" y="303" width="145.8" height="18" rx="4" fill="#e24d8b" fill-opacity="0.35000000000000003"><title>Fatal Fury: City of the Wolves: 43.74 GB stock</title></rect>
+<rect x="284" y="303" width="68.3" height="18" rx="4" fill="#e24d8b"><title>Fatal Fury: City of the Wolves: 20.49 GB after FG-Slim</title></rect>
+<text x="358.3" y="316.5" font-size="11.5" font-weight="700" fill="#efefef">20 GB</text>
+<text x="437.8" y="316.5" font-size="11.5" fill="#9c9c9c">44 GB</text>
+<text x="912" y="315" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−53%</text>
+<line x1="48" y1="330" x2="912" y2="330" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="351" font-size="13" fill="#efefef" text-anchor="end">Samurai Shodown</text>
+<rect x="284" y="339" width="142.3" height="18" rx="4" fill="#0aac23" fill-opacity="0.35000000000000003"><title>Samurai Shodown: 42.69 GB stock</title></rect>
+<rect x="284" y="339" width="36.7" height="18" rx="4" fill="#0aac23"><title>Samurai Shodown: 11.02 GB after FG-Slim</title></rect>
+<text x="326.7" y="352.5" font-size="11.5" font-weight="700" fill="#efefef">11 GB</text>
+<text x="434.3" y="352.5" font-size="11.5" fill="#9c9c9c">43 GB</text>
+<text x="912" y="351" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−74%</text>
+<line x1="48" y1="366" x2="912" y2="366" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="387" font-size="13" fill="#efefef" text-anchor="end">Guilty Gear -Strive-</text>
+<rect x="284" y="375" width="109.3" height="18" rx="4" fill="#9887ef" fill-opacity="0.35000000000000003"><title>Guilty Gear -Strive-: 32.81 GB stock</title></rect>
+<rect x="284" y="375" width="33.8" height="18" rx="4" fill="#9887ef"><title>Guilty Gear -Strive-: 10.14 GB after FG-Slim</title></rect>
+<text x="323.8" y="388.5" font-size="11.5" font-weight="700" fill="#efefef">10 GB</text>
+<text x="401.3" y="388.5" font-size="11.5" fill="#9c9c9c">33 GB</text>
+<text x="912" y="387" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−69%</text>
+<line x1="48" y1="402" x2="912" y2="402" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="423" font-size="13" fill="#efefef" text-anchor="end">BlazBlue: Cross Tag Battle</text>
+<rect x="284" y="411" width="86.6" height="18" rx="4" fill="#eb6263" fill-opacity="0.35000000000000003"><title>BlazBlue: Cross Tag Battle: 25.98 GB stock</title></rect>
+<rect x="284" y="411" width="32.0" height="18" rx="4" fill="#eb6263"><title>BlazBlue: Cross Tag Battle: 9.60 GB after FG-Slim</title></rect>
+<text x="322.0" y="424.5" font-size="11.5" font-weight="700" fill="#efefef">9.6 GB</text>
+<text x="378.6" y="424.5" font-size="11.5" fill="#9c9c9c">26 GB</text>
+<text x="912" y="423" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−63%</text>
+<line x1="48" y1="438" x2="912" y2="438" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="459" font-size="13" fill="#efefef" text-anchor="end">Granblue Fantasy Versus: Rising</text>
+<rect x="284" y="447" width="84.2" height="18" rx="4" fill="#5ec8f2" fill-opacity="0.35000000000000003"><title>Granblue Fantasy Versus: Rising: 25.26 GB stock</title></rect>
+<rect x="284" y="447" width="29.8" height="18" rx="4" fill="#5ec8f2"><title>Granblue Fantasy Versus: Rising: 8.95 GB after FG-Slim</title></rect>
+<text x="319.8" y="460.5" font-size="11.5" font-weight="700" fill="#efefef">8.9 GB</text>
+<text x="376.2" y="460.5" font-size="11.5" fill="#9c9c9c">25 GB</text>
+<text x="912" y="459" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−65%</text>
+<line x1="48" y1="474" x2="912" y2="474" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="495" font-size="13" fill="#efefef" text-anchor="end">Persona 4 Arena Ultimax</text>
+<rect x="284" y="483" width="76.8" height="18" rx="4" fill="#e8c547" fill-opacity="0.35000000000000003"><title>Persona 4 Arena Ultimax: 23.05 GB stock</title></rect>
+<rect x="284" y="483" width="27.1" height="18" rx="4" fill="#e8c547"><title>Persona 4 Arena Ultimax: 8.12 GB after FG-Slim</title></rect>
+<text x="317.1" y="496.5" font-size="11.5" font-weight="700" fill="#efefef">8.1 GB</text>
+<text x="369.1" y="496.5" font-size="11.5" fill="#9c9c9c">23 GB</text>
+<text x="912" y="495" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−65%</text>
+<line x1="48" y1="510" x2="912" y2="510" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="531" font-size="13" fill="#efefef" text-anchor="end">Melty Blood: Type Lumina</text>
+<rect x="284" y="519" width="73.9" height="18" rx="4" fill="#b25fd6" fill-opacity="0.35000000000000003"><title>Melty Blood: Type Lumina: 22.17 GB stock</title></rect>
+<rect x="284" y="519" width="16.9" height="18" rx="4" fill="#b25fd6"><title>Melty Blood: Type Lumina: 5.06 GB after FG-Slim</title></rect>
+<text x="306.9" y="532.5" font-size="11.5" font-weight="700" fill="#efefef">5.1 GB</text>
+<text x="365.9" y="532.5" font-size="11.5" fill="#9c9c9c">22 GB</text>
+<text x="912" y="531" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−77%</text>
+<line x1="48" y1="546" x2="912" y2="546" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="567" font-size="13" fill="#efefef" text-anchor="end">SoulCalibur VI</text>
+<rect x="284" y="555" width="66.6" height="18" rx="4" fill="#7fbf4d" fill-opacity="0.35000000000000003"><title>SoulCalibur VI: 19.98 GB stock</title></rect>
+<rect x="284" y="555" width="30.9" height="18" rx="4" fill="#7fbf4d"><title>SoulCalibur VI: 9.26 GB after FG-Slim</title></rect>
+<text x="320.9" y="568.5" font-size="11.5" font-weight="700" fill="#efefef">9.3 GB</text>
+<text x="372.9" y="568.5" font-size="11.5" fill="#9c9c9c">20 GB</text>
+<text x="912" y="567" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−54%</text>
+<line x1="48" y1="582" x2="912" y2="582" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="603" font-size="13" fill="#efefef" text-anchor="end">BlazBlue Centralfiction</text>
+<rect x="284" y="591" width="58.7" height="18" rx="4" fill="#f29a6b" fill-opacity="0.35000000000000003"><title>BlazBlue Centralfiction: 17.61 GB stock</title></rect>
+<rect x="284" y="591" width="12.1" height="18" rx="4" fill="#f29a6b"><title>BlazBlue Centralfiction: 3.64 GB after FG-Slim</title></rect>
+<text x="302.1" y="604.5" font-size="11.5" font-weight="700" fill="#efefef">3.6 GB</text>
+<text x="354.1" y="604.5" font-size="11.5" fill="#9c9c9c">18 GB</text>
+<text x="912" y="603" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−79%</text>
+<line x1="48" y1="618" x2="912" y2="618" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="639" font-size="13" fill="#efefef" text-anchor="end">Under Night In-Birth II</text>
+<rect x="284" y="627" width="54.9" height="18" rx="4" fill="#5b74e0" fill-opacity="0.35000000000000003"><title>Under Night In-Birth II: 16.47 GB stock</title></rect>
+<rect x="284" y="627" width="8.3" height="18" rx="4" fill="#5b74e0"><title>Under Night In-Birth II: 2.50 GB after FG-Slim</title></rect>
+<text x="298.3" y="640.5" font-size="11.5" font-weight="700" fill="#efefef">2.5 GB</text>
+<text x="350.3" y="640.5" font-size="11.5" fill="#9c9c9c">16 GB</text>
+<text x="912" y="639" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−85%</text>
+<line x1="48" y1="654" x2="912" y2="654" stroke="#1d2129" stroke-width="1"/>
+<text x="268" y="675" font-size="13" fill="#efefef" text-anchor="end">Ultra Street Fighter IV</text>
+<rect x="284" y="663" width="54.7" height="18" rx="4" fill="#2fd6c0" fill-opacity="0.35000000000000003"><title>Ultra Street Fighter IV: 16.40 GB stock</title></rect>
+<rect x="284" y="663" width="12.1" height="18" rx="4" fill="#2fd6c0"><title>Ultra Street Fighter IV: 3.63 GB after FG-Slim</title></rect>
+<text x="302.1" y="676.5" font-size="11.5" font-weight="700" fill="#efefef">3.6 GB</text>
+<text x="354.1" y="676.5" font-size="11.5" fill="#9c9c9c">16 GB</text>
+<text x="912" y="675" font-size="14" font-weight="700" fill="#efefef" text-anchor="end">−78%</text>
+<text x="48" y="718" font-size="11" fill="#9c9c9c">Sizes in GB, measured on real installs with the strongest settings. Bars share one scale.</text>
+</svg>
