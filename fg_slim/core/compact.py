@@ -7,10 +7,10 @@ just use less disk space. A file goes back to normal when something writes to it
 from __future__ import annotations
 
 import ctypes
-import os
 import struct
 import sys
-from concurrent.futures import ThreadPoolExecutor
+import threading
+import time
 from pathlib import Path
 from typing import Callable, List
 
@@ -25,6 +25,9 @@ _LZX = 1
 # WOF_EXTERNAL_INFO (version 1, file provider) + FILE_PROVIDER_EXTERNAL_INFO_V1
 _REQUEST = struct.pack("<IIIII", 1, 2, 1, _LZX, 0)
 WORTH_OFFERING = 100_000_000
+_REST = 0.6  # of the time a file took
+_LARGE = 4_000_000
+_one_at_a_time = threading.Lock()
 
 
 def supported() -> bool:
@@ -70,6 +73,17 @@ def option(files: List[Path], saving: Callable[[Path], float]) -> List[SlimOptio
 
 
 def compress(path: Path) -> None:
+    """Windows spreads a large file over the whole processor, whatever priority we have. So files
+    go one at a time, with a rest after a large one, to leave room for other programs.
+    """
+    with _one_at_a_time:
+        began = time.monotonic()
+        _pack(path)
+        if path.stat().st_size >= _LARGE:
+            time.sleep(min(2.0, (time.monotonic() - began) * _REST))
+
+
+def _pack(path: Path) -> None:
     try:
         with open(path, "rb") as f:
             _ioctl(f, _FSCTL_SET_EXTERNAL_BACKING, _REQUEST)
@@ -80,8 +94,9 @@ def compress(path: Path) -> None:
 
 def compress_files(files: List[Path], progress_cb: ProgressCb = None) -> None:
     """Compress every file in place. Files that would not get smaller are left alone."""
-    workers = max(1, (os.cpu_count() or 2) - 2)
-    with ThreadPoolExecutor(workers) as pool:
-        for i, _ in enumerate(pool.map(compress, files), 1):
-            if progress_cb and (i % 100 == 0 or i == len(files)):
-                progress_cb(i, len(files), "Compressing files")
+    shown = 0.0
+    for i, path in enumerate(files, 1):
+        compress(path)
+        if progress_cb and (time.monotonic() - shown > 0.2 or i == len(files)):
+            shown = time.monotonic()
+            progress_cb(i, len(files), path.name)

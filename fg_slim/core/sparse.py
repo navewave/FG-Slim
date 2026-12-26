@@ -11,11 +11,13 @@ import re
 import shutil
 import struct
 import sys
+import time
+from contextlib import contextmanager
 from ctypes import wintypes
 from pathlib import Path
-from typing import BinaryIO, List, Optional, Tuple
+from typing import BinaryIO, Iterator, List, Optional, Tuple
 
-from fg_slim.core.base import BACKUP_DIR
+from fg_slim.core.base import BACKUP_DIR, ProgressCb
 
 Range = Tuple[int, int]
 
@@ -35,20 +37,64 @@ def backup_target(name: str) -> Optional[str]:
     return m["target"] if m else None
 
 
+class _Watch:
+    """Counts the bytes put back, for reporting how far a restore is."""
+
+    def __init__(self, total: int, report: ProgressCb) -> None:
+        self.total, self.report = total, report
+        self.done, self.last = 0, 0.0
+
+    def add(self, n: int, name: str) -> None:
+        self.done = min(self.done + n, self.total)
+        now = time.monotonic()
+        if now - self.last >= 0.2 or self.done == self.total:
+            self.last = now
+            text = f"{self.done / 1e9:.1f} of {self.total / 1e9:.1f} GB put back. Now: {name}"
+            self.report(self.done, self.total, text)
+
+
+_watch: Optional[_Watch] = None
+
+
+@contextmanager
+def watched(total: int, report: ProgressCb) -> Iterator[None]:
+    """Reports every byte that move_file() and restore_tree() handle in the meantime."""
+    global _watch
+    _watch = _Watch(total, report) if report and total > 0 else None
+    try:
+        yield
+    finally:
+        _watch = None
+
+
+def _copy(src: Path, dst: Path) -> None:
+    if _watch is None:
+        shutil.copy2(src, dst)
+        return
+    with open(src, "rb") as a, open(dst, "wb") as b:
+        while chunk := a.read(_CHUNK):
+            b.write(chunk)
+            _watch.add(len(chunk), src.name)
+    shutil.copystat(src, dst)
+
+
 def move_file(src: Path, dst: Path) -> None:
     """Move a file, also to another drive (the backup folder may be a link to one).
 
     `dst` only appears once it is complete, and `src` is only removed after that.
     """
     try:
+        size = src.stat().st_size if _watch else 0
         os.replace(src, dst)
+        if _watch:
+            _watch.add(size, dst.name)
         return
     except OSError as exc:
         if getattr(exc, "winerror", None) != _ERROR_NOT_SAME_DEVICE:
             raise
     tmp = dst.with_name(dst.name + ".tmp")
     try:
-        shutil.copy2(src, tmp)
+        _copy(src, tmp)
         if tmp.stat().st_size != src.stat().st_size:
             raise OSError(f"Copying {src.name} did not finish.")
         os.replace(tmp, dst)
@@ -235,6 +281,7 @@ def overwrite(path: Path, ranges: List[Range], make, backup: Optional[Path], pro
     from collections import deque
     from concurrent.futures import ThreadPoolExecutor
 
+    from fg_slim.core import gentle
     from fg_slim.core.steam import require_space_for
 
     if not ranges:
@@ -254,7 +301,7 @@ def overwrite(path: Path, ranges: List[Range], make, backup: Optional[Path], pro
             src.seek(s)
             return make(i, src.read(e - s))
 
-    workers = max(1, min(8, (os.cpu_count() or 2) - 2))
+    workers = gentle.workers(8)
 
     def results(pool):
         waiting: deque = deque()
@@ -312,6 +359,8 @@ def _restore_ranges(target: Path, backup: Path) -> None:
                     raise EOFError(f"{backup.name} is incomplete.")
                 dst.write(chunk)
                 left -= len(chunk)
+                if _watch:
+                    _watch.add(len(chunk), target.name)
     backup.unlink()
 
 

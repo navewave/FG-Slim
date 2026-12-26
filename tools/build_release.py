@@ -1,6 +1,9 @@
-"""Builds the ready-to-use zip: dist/FG-Slim-<version>.zip, with Python included.
+"""Builds a release: dist/FG-Slim-<version>.zip with Python included, the game scripts on their
+own, and the signed list that tells installed copies about both.
 
 Run with: python tools/build_release.py
+For new game scripts only: python tools/build_release.py --scripts-only
+Raise the version in gui-rs/Cargo.toml (app) or fg_slim/__init__.py (scripts) first.
 
 Python and its packages are taken from the Python that runs this script. The zip is not
 made if a personal path (this PC's user folder or project folder) turns up in any file.
@@ -8,6 +11,7 @@ made if a personal path (this PC's user folder or project folder) turns up in an
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import importlib.metadata
 import importlib.util
@@ -22,6 +26,14 @@ from pathlib import Path
 from typing import Dict, Iterator, List, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from fg_slim import __version__  # noqa: E402
+from fg_slim.core import updates  # noqa: E402
+
+PRIVATE_KEY = Path.home() / ".fg-slim" / "update-key.pem"
+# The oldest app that can use the current game scripts. Raise it when the two change together.
+NEEDS_APP = "0.1.0"
 GUI = ROOT / "gui-rs"
 TARGET = "x86_64-pc-windows-msvc"
 PACKAGES = ("numpy", "pillow", "pycryptodome")
@@ -89,7 +101,7 @@ def app_version() -> str:
     return re.search(r'^version = "(.+?)"', (GUI / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
 
 
-def build_app() -> bytes:
+def cargo_build(folder: Path, made: str) -> bytes:
     cargo = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
     rustup = Path(os.environ.get("RUSTUP_HOME") or Path.home() / ".rustup")
     # The last match wins, so the most specific folder comes last.
@@ -97,20 +109,29 @@ def build_app() -> bytes:
     flags = [f"--remap-path-prefix={a}={b}" for a, b in renames]
     # Builds in the Visual C++ runtime, which not every PC has.
     flags += ["-C", "target-feature=+crt-static"]
-    out = GUI / "target" / "dist"
+    out = folder / "target" / "dist"
     env = {**os.environ, "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}
     run("cargo", "build", "--release", "--locked", "--target", TARGET, "--target-dir", str(out),
-        "--manifest-path", str(GUI / "Cargo.toml"), env=env)
-    exe = (out / TARGET / "release" / "fg-slim-gui.exe").read_bytes()
-    if b"vcruntime140" in exe.lower():
-        raise SystemExit("Not built: FG-Slim.exe needs the Visual C++ runtime.")
-    return exe
+        "--manifest-path", str(folder / "Cargo.toml"), env=env)
+    data = (out / TARGET / "release" / made).read_bytes()
+    if b"vcruntime140" in data.lower():
+        raise SystemExit(f"Not built: {made} needs the Visual C++ runtime.")
+    return data
+
+
+def build_app() -> bytes:
+    return cargo_build(GUI, "fg-slim-gui.exe")
+
+
+def build_unkraken() -> bytes:
+    """Its source is in the unkraken folder; tools/unkraken.dll is what the scripts use."""
+    return cargo_build(ROOT / "unkraken", "unkraken.dll")
 
 
 def scripts() -> Iterator[Tuple[str, bytes]]:
-    """What git knows about or would add, so ignored files such as Oodle's never get in."""
+    """What git knows about or would add, so ignored files never get in."""
     listed = run("git", "ls-files", "-co", "--exclude-standard", "-z", "--",
-                 "main.py", "fg_slim", "stub", "tools/texconv.exe", "THIRD-PARTY.md", cwd=ROOT)
+                 "main.py", "fg_slim", "stub", "tools/texconv.exe", "tools/unkraken.dll", "THIRD-PARTY.md", "LICENSE", cwd=ROOT)
     for name in sorted(filter(None, listed.split("\0"))):
         if name not in SKIP_SCRIPTS and (ROOT / name).is_file():
             yield name, (ROOT / name).read_bytes()
@@ -173,26 +194,76 @@ def rust_licenses() -> str:
     return ("\n\n" + "=" * 80 + "\n\n").join(parts) + "\n"
 
 
-def main() -> None:
-    version = app_version()
-    b = Bundle()
-    b.add("FG-Slim.exe", build_app())
-    for name, data in scripts():
-        b.add(name, data)
-    add_python(b)
-    b.add("licenses/rust-packages.txt", rust_licenses().encode())
-    b.add("READ ME.txt", READ_ME.format(version=version).replace("\n", "\r\n").encode())
-
-    out = ROOT / "dist" / f"FG-Slim-{version}.zip"
+def write_zip(out: Path, below: str, files: Dict[str, bytes]) -> bytes:
     out.parent.mkdir(exist_ok=True)
     tmp = out.with_suffix(".tmp")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        for name, data in sorted(b.files.items()):
-            z.writestr(f"FG-Slim/{name}", data)
+        for name, data in sorted(files.items()):
+            z.writestr(f"{below}/{name}", data)
     os.replace(tmp, out)
-    unpacked = sum(map(len, b.files.values()))
-    print(f"{out}\n{len(b.files)} files, {out.stat().st_size / 1e6:.1f} MB ({unpacked / 1e6:.1f} MB unpacked)")
-    print(f"SHA-256 {hashlib.sha256(out.read_bytes()).hexdigest()}")
+    return out.read_bytes()
+
+
+def listed(version: str, tag: str, out: Path, data: bytes, **more: str) -> Dict[str, object]:
+    return {"version": version, "tag": tag, "file": out.name, "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(), **more}
+
+
+def sign(entries: Dict[str, object]) -> bytes:
+    """The list that installed copies look at. See fg_slim/core/updates.py."""
+    from Crypto.PublicKey import ECC
+    from Crypto.Signature import eddsa
+
+    body = json.dumps(entries)
+    key = ECC.import_key(PRIVATE_KEY.read_text())
+    signature = eddsa.new(key, "rfc8032").sign(updates.SIGNED_FOR + body.encode()).hex()
+    raw = json.dumps({"body": body, "signature": signature}).encode()
+    updates.read_list(raw)  # raises when it doesn't fit the key that FG-Slim has
+    return raw
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Builds what goes in a release, in the dist folder.")
+    p.add_argument("--scripts-only", action="store_true", help="Only new game scripts; the app stays as it was")
+    p.add_argument("--notes", default="", help="What's new in the app, in a sentence or two")
+    args = p.parse_args()
+    dist, version = ROOT / "dist", app_version()
+    list_file, signed = dist / updates.LIST, PRIVATE_KEY.is_file()
+    if args.scripts_only and not (signed and list_file.is_file()):
+        raise SystemExit("Needs the update key, and dist/update.json from the last full release.")
+    tag = f"scripts-{__version__}" if args.scripts_only else f"v{version}"
+
+    (ROOT / "tools" / "unkraken.dll").write_bytes(build_unkraken())
+    pack = Bundle()
+    for name, data in scripts():
+        pack.add(name, data)
+    made = []
+    out = dist / f"FG-Slim-scripts-{__version__}.zip"
+    entry = listed(__version__, tag, out, write_zip(out, "scripts", pack.files), needs_app=NEEDS_APP)
+    made.append(out)
+
+    if args.scripts_only:
+        app = updates.read_list(list_file.read_bytes())["app"]
+    else:
+        b = Bundle()
+        b.add("FG-Slim.exe", build_app())
+        b.files.update(pack.files)
+        add_python(b)
+        b.add("licenses/rust-packages.txt", rust_licenses().encode())
+        b.add("READ ME.txt", READ_ME.format(version=version).replace("\n", "\r\n").encode())
+        out = dist / f"FG-Slim-{version}.zip"
+        app = listed(version, tag, out, write_zip(out, "FG-Slim", b.files), notes=args.notes)
+        made.append(out)
+    if signed:
+        list_file.write_bytes(sign({"app": app, "scripts": entry}))
+        made.append(list_file)
+
+    for f in made:
+        print(f"{f}  {f.stat().st_size / 1e6:.1f} MB")
+    if signed:
+        print(f"Put these in a GitHub release with the tag {tag}, marked as the latest release.")
+    else:
+        print("Not signed, so nobody gets this as an update. Run tools/make_update_key.py once first.")
 
 
 if __name__ == "__main__":

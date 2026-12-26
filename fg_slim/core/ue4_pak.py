@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import struct
 import zlib
@@ -14,7 +13,7 @@ from typing import Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from Crypto.Cipher import AES
 
-from fg_slim.core import sparse
+from fg_slim.core import gentle, sparse
 from fg_slim.core.base import ProgressCb
 from fg_slim.core.steam import new_archive
 
@@ -211,7 +210,7 @@ class Pak:
             return [self._pack(p, d, bool(es[0].flags & 1)) for p, d in new]
 
         with new_archive(tmp, self.path) as dst, open(self.path, "rb") as src, ThreadPoolExecutor(
-            max(1, (os.cpu_count() or 2) - 2)
+            gentle.workers()
         ) as pool:
             sparse.set_sparse(dst)
 
@@ -253,8 +252,8 @@ class Pak:
                             place(new, body)
                 else:
                     place(e, None)
-                if progress_cb and (i % 1000 == 0 or i == len(order) - 1):
-                    progress_cb(i + 1, len(order), f"Rewriting {self.path.name}")
+                if progress_cb and (i % 50 == 0 or i == len(order) - 1):
+                    progress_cb(i + 1, len(order), e.path.rsplit("/", 1)[-1])
 
             raw = _fstring(self.mount) + struct.pack("<i", len(index))
             raw += b"".join(_fstring(e.path) + self._record(e, e.off) for e in index)

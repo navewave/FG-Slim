@@ -23,7 +23,7 @@ from typing import Callable, Dict, List, Set, Tuple
 
 from Crypto.Cipher import AES
 
-from fg_slim.core import silence, sparse
+from fg_slim.core import gentle, silence, sparse, steps
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_mp4_bytes
 from fg_slim.core.steam import dir_size_bytes, new_archive
@@ -109,7 +109,7 @@ def _paks_dir(game_dir: Path) -> Path:
     return game_dir / "KOFXV" / "Content" / "Paks"
 
 
-def _parse_pak0_index(pak_path: Path):
+def _parse_pak0_index(pak_path: Path, skip_deleted: bool = False):
     """Parse footer, primary index, path hash index, full directory index, and entries."""
     sz = pak_path.stat().st_size
     with open(pak_path, "rb") as f:
@@ -173,6 +173,8 @@ def _parse_pak0_index(pak_path: Path):
             fname, fp = _read_fstring(fdi_bytes, fp)
             (eoff,) = struct.unpack_from("<i", fdi_bytes, fp)
             fp += 4
+            if skip_deleted and eoff == -(1 << 31):
+                continue  # a patch notes here that an older file is gone
             if eoff in entries_by_eoff:
                 continue
             flags, = struct.unpack_from("<I", enc_entries, eoff)
@@ -300,7 +302,7 @@ def _repack_pak0_stub_movies(
                 new_off,
             )
             if progress_cb and (i % 1000 == 0 or i == total_entries - 1):
-                progress_cb(i + 1, total_entries, f"Repacking pakchunk0 ({i+1}/{total_entries})")
+                progress_cb(i + 1, total_entries, "pakchunk0-WindowsNoEditor.pak")
 
         # Write EncodedPakEntries back into Primary Index
         epos = info["enc_entries_pos"]
@@ -470,7 +472,7 @@ def _replace_in_place(pak_path: Path, make: Dict[str, Callable[[bytes], bytes]],
             raise ValueError(f"{path} can't be replaced in place.")
         head = 52 + count * 16 + 5
         body, blocks, sizes = bytearray(), bytearray(), []
-        with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 2)) as pool:
+        with ThreadPoolExecutor(gentle.workers()) as pool:
             for packed in pool.map(lambda at: zlib.compress(new[at : at + _BLOCK], 9), range(0, len(new), _BLOCK)):
                 start = head + len(body)
                 blocks += struct.pack("<QQ", start, start + len(packed))
@@ -635,12 +637,12 @@ class KOFXVModule(GameModule):
             if "music_off" in selected_ids:
                 make.update(dict.fromkeys(_music_packs(pdir / name), silence_songs))
             if make:
-                if progress_cb:
-                    progress_cb(1, 1, "Silencing extra music" if "music_off" not in selected_ids else "Silencing music")
+                steps.begin(selected_ids & {"music_off", *AUDIO_PACKS}, progress_cb)
                 _replace_in_place(pdir / name, make, game_dir, keep_backup)
                 did = True
 
         if "optional_textures" in selected_ids:
+            steps.begin(["optional_textures"], progress_cb)
             for name in OPTIONAL_PAKS:
                 p = pdir / name
                 if p.is_file():
@@ -658,6 +660,7 @@ class KOFXVModule(GameModule):
         if "movies" in selected_ids:
             pak0 = pdir / "pakchunk0-WindowsNoEditor.pak"
             if pak0.is_file():
+                steps.begin(["movies"], progress_cb)
                 _repack_pak0_stub_movies(pak0, game_dir, keep_backup, progress_cb)
                 did = True
 

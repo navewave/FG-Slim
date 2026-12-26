@@ -8,3 +8,4 @@ __pycache__/
 # Proprietary; can't be shared
 oo2core_*.dll
 /dist/
+/unkraken/target/

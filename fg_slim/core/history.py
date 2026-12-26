@@ -1,16 +1,18 @@
 """Remembers how each game was trimmed, to notice when a game update undid some of it.
 
-A record holds Steam's build number, the chosen options, and the size and modified time of
+A record holds Steam's build number, the chosen options, what each of them freed, how big the
+game was before, and the size and modified time of
 every file that has a backup. When the build number changes, a file that no longer matches
 was replaced by the update, so its backup belongs to the old version and must not be put back.
 """
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Set
 
-from fg_slim.core import scan_cache, sparse
+from fg_slim.core import scan_cache, sparse, steps
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb
 from fg_slim.core.steam import scan_installed_apps
 
@@ -103,6 +105,10 @@ def status(mod: GameModule, game_dir: Path) -> Dict[str, Any]:
         "updated": updated,
         "last_options": rec["options"] if rec else [],
         "outdated_backup_bytes": sum((_state(p) or [0])[0] for p in old),
+        # Zero and empty for games that were trimmed before FG-Slim noted these.
+        "was_bytes": rec.get("was", 0) if rec else 0,
+        "removed": rec.get("removed", {}) if rec else {},
+        "trimmed_at": rec.get("at", 0) if rec else 0,
     }
 
 
@@ -126,8 +132,14 @@ def slim(
     offered: Iterable[str],
     keep_backup: bool = True,
     progress_cb: ProgressCb = None,
+    was: int = 0,
 ) -> str:
-    """mod.apply(), without outdated backups in the way, and remembered for next time."""
+    """mod.apply(), without outdated backups in the way, and remembered for next time.
+
+    `offered` may map each option to what it frees, and `was` is the size of the game now.
+    Both are kept to show later what was taken out.
+    """
+    steps.reset()
     build = _build(mod)
     rec = _load(mod)
     if rec:
@@ -141,30 +153,43 @@ def slim(
             rec["files"] = _snapshot(mod, game_dir)
             scan_cache.save(_name(mod), rec)
         raise
+    steps.finish(progress_cb)
     if not build or (rec is None and summary == NOTHING):
         return summary
     before = set(rec["options"]) if rec else set()
     if rec and rec["build"] != build:
         # Options that are no longer offered are still in effect; the rest was a new choice.
         before -= set(offered)
+    sizes = dict(offered) if isinstance(offered, Mapping) else {}
+    old = rec.get("removed", {}) if rec else {}
+    # After an update the same option may only have a part to remove again.
+    removed = {i: max(old.get(i, 0), sizes.get(i, 0)) for i in before | selected}
+    known = rec is None or "was" in rec
     scan_cache.save(_name(mod), {
         "build": build,
         "options": sorted(before | selected),
+        "removed": {i: n for i, n in removed.items() if n},
+        "was": max(was, rec.get("was", 0) if rec else 0) if known else 0,
+        "at": int(time.time()) if selected else (rec or {}).get("at", 0),
         "files_build": build,
         "files": _snapshot(mod, game_dir),
     })
     return summary
 
 
-def undo(mod: GameModule, game_dir: Path) -> str:
+def undo(mod: GameModule, game_dir: Path, progress_cb: ProgressCb = None) -> str:
     """mod.restore(), leaving out backups that a game update has made useless."""
+    if progress_cb:
+        progress_cb(0, 1, "Checking the safety copy")
     rec = _load(mod)
     dropped = _drop_outdated(mod, game_dir, rec, _build(mod)) if rec else 0
     if dropped and not any(p.suffix != ".json" for p in mod.backup_files(game_dir)):
         mod.delete_backup(game_dir)
         forget(mod)
         return f"A game update had already replaced the trimmed files of {mod.name}."
-    summary = mod.restore(game_dir)
+    total = sum((_state(p) or [0])[0] for p in mod.backup_files(game_dir))
+    with sparse.watched(total, progress_cb):
+        summary = mod.restore(game_dir)
     if not summary.startswith("No "):
         forget(mod)
     return summary

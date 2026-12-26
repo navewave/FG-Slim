@@ -19,7 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-from fg_slim.core import sparse, zstd
+from fg_slim.core import sparse, steps, zstd
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import _find_stub
 from fg_slim.core.steam import dir_size_bytes
@@ -370,14 +370,15 @@ class SF6Module(GameModule):
         before = dir_size_bytes(game_dir)
         ranges = sorted(jobs)
         makers = [jobs[r] for r in ranges]
+        steps.begin(selected_ids)  # in the order they are in the archive, so all at once
         if progress_cb:
-            progress_cb(0, len(ranges), "Saving the safety copy" if keep_backup else "Trimming")
+            progress_cb(0, len(ranges), "Saving the safety copy" if keep_backup else PAK)
         sparse.overwrite(
             pak,
             ranges,
             lambda i, raw: makers[i](raw),
             game_dir / BACKUP_DIR / f"{PAK}.ranges" if keep_backup else None,
-            (lambda i: progress_cb(i, len(ranges), "Trimming")) if progress_cb else None,
+            (lambda i: progress_cb(i, len(ranges), PAK)) if progress_cb else None,
         )
         after = dir_size_bytes(game_dir)
         return f"SF6 slimmed: {before/1e9:.2f} GB -> {after/1e9:.2f} GB (saved {(before-after)/1e9:.2f} GB)"

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import os
 import struct
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
-from fg_slim.core import sparse
+from fg_slim.core import gentle, sparse
 from fg_slim.core.sparse import Range
 
 _MAGIC = b"-==--==--==--==-"
@@ -47,6 +46,8 @@ class Container:
             b[methods_at + i * method_len : methods_at + (i + 1) * method_len].rstrip(b"\0").decode()
             for i in range(methods)
         ]
+        self.method_len = method_len
+        self.names_end = methods_at + methods * method_len
         self._dir = b"" if protected else b[methods_at + methods * method_len :][:dir_size]
         self.ids = [b[hdr + i * 12 : hdr + i * 12 + 12] for i in range(self.count)]
         # (offset, length) of each chunk in the unpacked data
@@ -69,6 +70,18 @@ class Container:
         size = self.ucas.stat().st_size
         if any(o + s > size for o, s, _, _ in self.blocks):
             raise ValueError(f"{self.ucas.name} does not match its table.")
+
+    def with_method(self, table: bytearray, name: str) -> int:
+        """The number of a compression method, which is added to `table` if it isn't there yet.
+
+        Adding one moves what follows, so this comes after every other change to `table`.
+        """
+        if name not in self.methods:
+            count = len(self.methods) - 1
+            table[self.names_end : self.names_end] = name.encode().ljust(self.method_len, b"\0")
+            struct.pack_into("<I", table, 36, count + 1)
+            self.methods.append(name)
+        return self.methods.index(name)
 
     @property
     def is_patch(self) -> bool:
@@ -213,5 +226,5 @@ def only_zeros(path: Path, ranges: List[Range]) -> List[Range]:
         return good
 
     parts = [ranges[i : i + 200] for i in range(0, len(ranges), 200)]
-    with ThreadPoolExecutor(min(6, os.cpu_count() or 2)) as pool:
+    with ThreadPoolExecutor(gentle.workers(6)) as pool:
         return [r for good in pool.map(check, parts) for r in good]

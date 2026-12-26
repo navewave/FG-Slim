@@ -1,22 +1,39 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backend;
+mod dialogs;
 mod friendly;
+mod games;
+mod icon;
+mod job;
+mod nav;
 mod pace;
+mod pad;
 mod questions;
-mod screens;
+mod restore;
+mod run;
+mod settings;
+mod shell;
+#[cfg(feature = "shots")]
+mod shots;
 mod theme;
+mod update;
 mod widgets;
 
 use backend::{
-    copy_folder, game_args, last_scan, spawn_copy_folder, spawn_scan_all, spawn_work, BackendMsg,
-    Finished, GameFull,
+    auto_update, can_update, copy_folder, game_args, keep_copy, last_scan, save_choice, spawn_app_update,
+    spawn_copy_folder, spawn_game_folder, spawn_scan_all, spawn_tidy, spawn_update_check, spawn_work,
+    BackendMsg, Found, GameFolder, GameFull, NewApp,
 };
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use friendly::requires;
-use pace::{Pace, Times};
-use questions::Answers;
+use job::{Job, JobKind, Outcome, Run};
+use nav::Btn;
+use pace::Times;
+use questions::{Answers, Own, QUESTIONS};
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Instant;
@@ -28,116 +45,66 @@ const REAL_INSTALL_BYTES: u64 = 100_000_000;
 /// Below this, rewriting a whole game isn't worth suggesting.
 pub const WORTH_IT_BYTES: u64 = 50_000_000;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Screen {
-    Library,
-    Review,
-    Game(String),
-    Working,
-    Done,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Page {
+    Games,
+    Restore,
+    Settings,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JobKind {
-    Slim,
-    Undo,
-    RemoveCopy,
-    SteamSetup,
-}
+const PAGES: [Page; 3] = [Page::Games, Page::Restore, Page::Settings];
 
-pub type SlimJob = (String, String, Vec<String>);
+/// A game's id and the changes to make.
+pub type SlimJob = (String, Vec<String>);
 
 #[derive(Debug, Clone)]
 pub enum Dialog {
-    SlimWithoutCopy(Vec<SlimJob>),
+    Review(Vec<SlimJob>),
     Undo(String),
+    Redownload(String),
     RemoveCopy(String),
     RemoveAllCopies(Vec<String>),
-    CopyFolder,
     SteamSetup(String),
+    /// A new version is out.
+    NewVersion(NewApp),
+    /// It is being downloaded and put in place.
+    Updating(String),
     Quit,
 }
 
-/// Something the user asked for while a screen was being drawn.
+/// Something that was asked for while a page was being drawn.
+#[derive(Clone)]
 pub enum Act {
-    Go(Screen),
     Rescan,
-    Ask(Dialog),
-    CloseDialog,
     Slim(Vec<SlimJob>),
     Undo(String),
-    RemoveCopy(String),
-    RemoveAllCopies(Vec<String>),
+    Redownload(String),
+    RemoveCopies(Vec<String>),
+    SteamSetup(String),
     /// True opens Windows' folder window, false goes back to the default place.
     SetCopyFolder(bool),
-    SteamSetup(String),
-    OpenFolder(String),
+    AddGameFolder,
+    RemoveGameFolder(String),
+    CheckUpdate,
+    /// Downloads this version and restarts with it.
+    UpdateApp(String),
+    CancelUpdate,
+    /// A folder, a web page or a steam:// link.
+    Open(String),
     Quit,
 }
 
-/// Disk use of one game: the game itself, and its safety copy.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Usage {
-    pub game: u64,
-    pub copy: u64,
+/// What is known about a newer version.
+pub enum Update {
+    NotAsked,
+    Checking,
+    Known(Result<Found, String>),
 }
 
-/// One game in a run.
-pub struct Run {
-    pub id: String,
-    pub name: String,
-    /// The changes being made, when trimming.
-    pub picked: BTreeSet<String>,
-    /// How much there is to do.
-    bytes: u64,
-    pub result: Option<GameResult>,
-}
-
-pub struct Job {
-    pub kind: JobKind,
-    pub games: Vec<Run>,
-    pub index: usize,
-    pub detail: String,
-    pub began: Instant,
-    pub pace: Pace,
-}
-
-#[derive(Clone)]
-pub struct GameResult {
-    pub id: String,
-    pub name: String,
-    pub before: Usage,
-    pub after: Usage,
-    pub error: Option<String>,
-}
-
-pub struct Outcome {
-    pub kind: JobKind,
-    pub games: Vec<GameResult>,
-}
-
-impl Outcome {
-    pub fn before(&self) -> u64 {
-        self.games.iter().map(|g| g.before.game).sum()
-    }
-    pub fn after(&self) -> u64 {
-        self.games.iter().map(|g| g.after.game).sum()
-    }
-    pub fn freed(&self) -> u64 {
-        self.games
-            .iter()
-            .map(|g| (g.before.game + g.before.copy).saturating_sub(g.after.game + g.after.copy))
-            .sum()
-    }
-    pub fn held(&self) -> u64 {
-        self.games
-            .iter()
-            .map(|g| g.after.copy.saturating_sub(g.before.copy))
-            .sum()
-    }
-    pub fn failed(&self) -> usize {
-        self.games.iter().filter(|g| g.error.is_some()).count()
-    }
+/// A line above the page about something that just happened.
+pub struct Note {
+    pub text: String,
+    pub bad: bool,
 }
 
 // ---------- Facts about a game ----------
@@ -196,7 +163,7 @@ pub fn again(g: &GameFull, answers: &Answers) -> Option<(SlimJob, u64)> {
     }
     // Clearing out an old copy is no reason to rewrite the game for a few MB.
     let ids = if bytes < WORTH_IT_BYTES { BTreeSet::new() } else { ids };
-    let job = (g.id.clone(), g.name.clone(), ids.into_iter().collect());
+    let job = (g.id.clone(), ids.into_iter().collect());
     Some((job, if bytes < WORTH_IT_BYTES { 0 } else { bytes }))
 }
 
@@ -205,11 +172,85 @@ pub fn copy_useless(g: &GameFull) -> bool {
     g.outdated_backup_bytes > 0 && g.outdated_backup_bytes >= g.backup_bytes
 }
 
-/// Carries the difference between two sets of choices over to a third.
-fn follow(ids: &mut BTreeSet<String>, old: &BTreeSet<String>, new: &BTreeSet<String>) {
-    ids.retain(|id| new.contains(id) || !old.contains(id));
-    ids.extend(new.difference(old).cloned());
-    drop_orphans(ids);
+/// The safety copy can put this game back the way it was.
+pub fn copy_works(g: &GameFull) -> bool {
+    installed(g) && g.has_backup && !copy_useless(g)
+}
+
+/// Where a game stands, which is also how the list is grouped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    /// Steam put trimmed files back.
+    Updated,
+    Ready,
+    Trimmed,
+    Absent,
+}
+
+pub fn group(g: &GameFull, answers: &Answers) -> Group {
+    if !installed(g) {
+        return Group::Absent;
+    }
+    if again(g, answers).is_some() {
+        return Group::Updated;
+    }
+    let before = !g.last_options.is_empty() || g.was_bytes > 0 || copy_works(g) || g.options.is_empty();
+    if before && gain(g, &preset(g, answers)) < WORTH_IT_BYTES {
+        Group::Trimmed
+    } else {
+        Group::Ready
+    }
+}
+
+/// What goes from a game: the answers, with this game's own choices in their place.
+pub fn chosen(g: &GameFull, answers: &Answers, own: Option<&Own>) -> BTreeSet<String> {
+    let mut ids = preset(g, &answers.with(own));
+    for (id, goes) in own.iter().flat_map(|o| &o.extras) {
+        if *goes && g.options.iter().any(|o| o.id == *id) {
+            ids.insert(id.clone());
+        } else {
+            ids.remove(id);
+        }
+    }
+    drop_orphans(&mut ids);
+    ids
+}
+
+/// One game in the list, with everything the pages need to know about it.
+pub struct Row {
+    pub group: Group,
+    /// What goes with the current choices. Empty when that isn't worth a run.
+    pub ids: BTreeSet<String>,
+    pub gain: u64,
+    /// Has choices of its own.
+    pub own: bool,
+    pub skipped: bool,
+}
+
+impl Row {
+    /// Part of the next run.
+    pub fn going(&self) -> bool {
+        self.gain > 0 && !self.skipped && matches!(self.group, Group::Ready | Group::Trimmed)
+    }
+}
+
+/// Everything a page is drawn from, worked out once per frame.
+pub struct View {
+    pub games: Rc<Vec<GameFull>>,
+    pub rows: Vec<Row>,
+}
+
+impl View {
+    pub fn iter(&self) -> impl Iterator<Item = (&GameFull, &Row)> {
+        self.games.iter().zip(&self.rows)
+    }
+    pub fn find(&self, id: &str) -> Option<(&GameFull, &Row)> {
+        self.iter().find(|(g, _)| g.id == id)
+    }
+    pub fn plan(&self) -> Vec<SlimJob> {
+        let going = self.iter().filter(|(_, r)| r.going());
+        going.map(|(g, r)| (g.id.clone(), r.ids.iter().cloned().collect())).collect()
+    }
 }
 
 fn by_size(mut list: Vec<GameFull>) -> Vec<GameFull> {
@@ -221,75 +262,24 @@ fn by_size(mut list: Vec<GameFull>) -> Vec<GameFull> {
     list
 }
 
-/// In front of a picture's path: a single pixel in its main colour.
-pub const TINT: &str = "tint:";
-
-/// The most common colour of a picture. Black, white and grey only count when there is
-/// hardly anything else, since many icons are mostly background.
-fn main_color(img: &image::RgbaImage) -> [u8; 3] {
-    const HUES: usize = 18;
-    // Per hue, and one for grey: weight, then the weighted sum of each channel.
-    let mut found = [[0.0_f32; 4]; HUES + 1];
-    let mut seen = 0.0;
-    for p in img.pixels().filter(|p| p[3] > 128) {
-        seen += 1.0;
-        let c = [p[0], p[1], p[2]].map(f32::from);
-        let (max, min) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
-        let span = max - min;
-        let (slot, weight) = if span < 40.0 || span < max * 0.25 {
-            (HUES, 1.0)
-        } else {
-            let hue = if max == c[0] {
-                ((c[1] - c[2]) / span).rem_euclid(6.0)
-            } else if max == c[1] {
-                (c[2] - c[0]) / span + 2.0
-            } else {
-                (c[0] - c[1]) / span + 4.0
-            };
-            // Shifted by half a slot, so all reds land together.
-            ((hue / 6.0 * HUES as f32 + 0.5) as usize % HUES, span / 255.0)
-        };
-        found[slot][0] += weight;
-        for i in 0..3 {
-            found[slot][i + 1] += c[i] * weight;
-        }
-    }
-    let best = found[..HUES].iter().max_by(|a, b| a[0].total_cmp(&b[0])).unwrap();
-    let pick = if best[0] > seen * 0.015 { best } else { &found[HUES] };
-    let rgb = [1, 2, 3].map(|i| pick[i] / pick[0].max(0.001));
-    // Bright enough to stand out from the tile, but never glaring.
-    let max = rgb[0].max(rgb[1]).max(rgb[2]).max(1.0);
-    rgb.map(|v| (v * max.clamp(120.0, 190.0) / max).round() as u8)
-}
-
 fn read_picture(path: &str) -> Option<image::DynamicImage> {
     if let Ok(img) = image::open(path) {
         return Some(img);
     }
-    // Some icons hold a PNG without transparency, which the icon reader refuses.
-    let bytes = std::fs::read(path).ok()?;
-    let at = bytes.windows(8).position(|w| w == b"\x89PNG\r\n\x1a\n")?;
-    image::load_from_memory(&bytes[at..]).ok()
+    // Steam gives some pictures the wrong extension.
+    image::load_from_memory(&std::fs::read(path).ok()?).ok()
 }
 
 /// Reads pictures in the background, so scrolling never waits for the disk.
 fn spawn_art_loader(ctx: egui::Context) -> (Sender<String>, Receiver<(String, ColorImage)>) {
+    // Twice as wide as the largest one on screen.
+    const W: u32 = 320;
     let (ask, asked) = mpsc::channel::<String>();
     let (done, ready) = mpsc::channel();
     std::thread::spawn(move || {
         for path in asked {
-            let file = path.strip_prefix(TINT).unwrap_or(&path);
-            let Some(mut img) = read_picture(file) else { continue };
-            if file != path {
-                let [r, g, b] = main_color(&img.to_rgba8());
-                img = image::RgbaImage::from_pixel(1, 1, image::Rgba([r, g, b, 255])).into();
-            }
-            // Nothing is ever drawn larger than this.
-            let img = if img.width().max(img.height()) > 700 {
-                img.thumbnail(700, 700)
-            } else {
-                img
-            };
+            let Some(img) = read_picture(&path) else { continue };
+            let img = if img.width() > W { img.thumbnail(W, W) } else { img };
             let rgba = img.to_rgba8();
             let dims = [rgba.width() as usize, rgba.height() as usize];
             let pixels = ColorImage::from_rgba_unmultiplied(dims, rgba.as_raw());
@@ -307,71 +297,135 @@ fn spawn_art_loader(ctx: egui::Context) -> (Sender<String>, Receiver<(String, Co
 pub struct FgSlimApp {
     tx: Sender<BackendMsg>,
     rx: Receiver<BackendMsg>,
-    pub screen: Screen,
-    pub games: Vec<GameFull>,
+    pub page: Page,
+    /// The game that is open under Games, or None for all games.
+    pub sel: Option<String>,
+    /// The same under Restore.
+    pub restore_sel: Option<String>,
+    /// Another page was opened, so it starts at the top.
+    pub fresh: bool,
+    /// The page that opens once this one has faded out, and since when it does.
+    leaving: Option<(Page, f64)>,
+    /// How visible the page is right now.
+    pub shown: f32,
+    pub games: Rc<Vec<GameFull>>,
     pub scripts_version: String,
     pub loading: bool,
+    /// How many games the running scan has checked, and out of how many.
+    pub checked: (usize, usize),
+    /// The ones it has checked.
+    pub seen: BTreeSet<String>,
+    pub checked_at: Option<Instant>,
     pub load_error: Option<String>,
     pub answers: Answers,
-    pub show_questions: bool,
+    pub own: HashMap<String, Own>,
     pub skipped: BTreeSet<String>,
-    /// Games changed by hand on their own page: what goes, instead of the answers.
-    pub custom: HashMap<String, BTreeSet<String>>,
-    /// Games whose list of changes is open on the review page.
-    pub expanded: BTreeSet<String>,
     pub keep_copy: bool,
     /// Where new safety copies go; empty for inside each game's folder.
     pub copy_folder: String,
     pub copy_folder_error: Option<String>,
-    pub copy_folder_busy: bool,
+    /// The Steam libraries that are searched for games.
+    pub folders: Vec<GameFolder>,
+    pub folder_error: Option<String>,
+    /// A folder is being picked or saved.
+    pub settings_busy: bool,
+    pub update: Update,
+    /// FG-Slim can replace its own files here.
+    pub can_update: bool,
+    /// Look for updates when FG-Slim opens.
+    pub auto_update: bool,
+    /// This check wasn't asked for, so it only says something when there is a new version.
+    quiet_check: bool,
+    /// The one when FG-Slim opens has been done.
+    auto_checked: bool,
+    /// A new version to ask about once nothing else is going on.
+    offer: Option<NewApp>,
+    /// How much of the new version is there, out of how much.
+    pub fetched: (u64, u64),
+    /// Set to stop the download of a new version. There while one is going on.
+    stop_update: Option<Arc<AtomicBool>>,
     pub job: Option<Job>,
     pub outcome: Option<Outcome>,
+    pub note: Option<Note>,
     times: Times,
     pub dialog: Option<Dialog>,
+    /// The last one that was open, and since when it fades out.
+    pub closing: Option<(Dialog, f64)>,
     pub show_details: bool,
     pub act: Option<Act>,
+    /// The space that the choice under the pointer is about.
+    pub slice: u64,
     textures: HashMap<String, Option<TextureHandle>>,
     art_tx: Sender<String>,
     art_rx: Receiver<(String, ColorImage)>,
+    pressed: Vec<Btn>,
+    pad: Receiver<Btn>,
+    focused: Arc<AtomicBool>,
     started: bool,
     quitting: bool,
+    #[cfg(feature = "shots")]
+    shots: shots::Shots,
 }
 
 impl FgSlimApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::install(&cc.egui_ctx);
         let (tx, rx) = mpsc::channel();
-        let answers = Answers::load();
         let library = last_scan().unwrap_or_default();
         let (art_tx, art_rx) = spawn_art_loader(cc.egui_ctx.clone());
+        let focused = Arc::new(AtomicBool::new(false));
         Self {
             tx,
             rx,
-            screen: Screen::Library,
-            games: by_size(library.games),
+            page: Page::Games,
+            sel: None,
+            restore_sel: None,
+            fresh: true,
+            leaving: None,
+            shown: 1.0,
+            games: Rc::new(by_size(library.games)),
             scripts_version: library.version,
             loading: false,
+            checked: (0, 0),
+            seen: BTreeSet::new(),
+            checked_at: None,
             load_error: None,
-            show_questions: !answers.complete(),
-            answers,
+            answers: Answers::load(),
+            own: HashMap::new(),
             skipped: BTreeSet::new(),
-            expanded: BTreeSet::new(),
-            custom: HashMap::new(),
-            keep_copy: true,
+            keep_copy: keep_copy(),
             copy_folder: copy_folder(),
             copy_folder_error: None,
-            copy_folder_busy: false,
+            folders: library.libraries,
+            folder_error: None,
+            settings_busy: false,
+            update: Update::NotAsked,
+            can_update: can_update(),
+            auto_update: auto_update(),
+            quiet_check: false,
+            auto_checked: false,
+            offer: None,
+            fetched: (0, 0),
+            stop_update: None,
             job: None,
             outcome: None,
+            note: None,
             times: Times::load(),
             dialog: None,
+            closing: None,
             show_details: false,
             act: None,
+            slice: 0,
             textures: HashMap::new(),
             art_tx,
             art_rx,
+            pressed: Vec::new(),
+            pad: pad::listen(cc.egui_ctx.clone(), focused.clone()),
+            focused,
             started: false,
             quitting: false,
+            #[cfg(feature = "shots")]
+            shots: shots::Shots::load(),
         }
     }
 
@@ -388,152 +442,233 @@ impl FgSlimApp {
         None
     }
 
-    pub fn game(&self, id: &str) -> Option<&GameFull> {
-        self.games.iter().find(|g| g.id == id)
+    pub fn view(&self) -> View {
+        let rows = self.games.iter().map(|g| self.row(g)).collect();
+        View { games: self.games.clone(), rows }
     }
 
-    /// What goes from this game: picked by hand if the player did so, else by the answers.
-    pub fn chosen(&self, g: &GameFull) -> BTreeSet<String> {
-        if let Some(ids) = self.custom.get(&g.id) {
-            return ids.clone();
+    fn row(&self, g: &GameFull) -> Row {
+        let group = group(g, &self.answers);
+        let own = self.own.get(&g.id);
+        let mut ids = match group {
+            Group::Ready => chosen(g, &self.answers, own),
+            // Nothing more goes from a trimmed game, unless it's asked for.
+            Group::Trimmed if own.is_some() => chosen(g, &self.answers, own),
+            _ => BTreeSet::new(),
+        };
+        let mut bytes = gain(g, &ids);
+        if bytes < WORTH_IT_BYTES && own.is_none() {
+            ids.clear();
+            bytes = 0;
         }
-        let ids = preset(g, &self.answers);
-        if gain(g, &ids) >= WORTH_IT_BYTES {
-            ids
+        Row { group, ids, gain: bytes, own: own.is_some(), skipped: self.skipped.contains(&g.id) }
+    }
+
+    /// Nothing else can be started right now.
+    pub fn busy(&self) -> bool {
+        self.job.is_some() || self.loading || self.stop_update.is_some()
+    }
+
+    /// An answer for every game. Games that had their own for this question follow along.
+    pub fn answer_all(&mut self, question: usize, choice: usize) {
+        self.answers.set(question, choice);
+        self.answers.save();
+        self.own.values_mut().for_each(|o| {
+            o.topics.remove(&question);
+        });
+        self.own.retain(|_, o| *o != Own::default());
+    }
+
+    pub fn suggest_all(&mut self) {
+        self.answers = Answers::default();
+        self.answers.save();
+        self.own.clear();
+    }
+
+    pub fn answer_one(&mut self, id: &str, question: usize, choice: usize) {
+        let own = self.own.entry(id.to_owned()).or_default();
+        own.topics.insert(question, choice);
+        if self.answers.get(question) == choice {
+            own.topics.remove(&question);
+        }
+        self.own.retain(|_, o| *o != Own::default());
+    }
+
+    pub fn answer_extra(&mut self, id: &str, opt: &backend::SlimOption, goes: bool) {
+        let own = self.own.entry(id.to_owned()).or_default();
+        own.extras.insert(opt.id.clone(), goes);
+        if opt.default == goes {
+            own.extras.remove(&opt.id);
+        }
+        self.own.retain(|_, o| *o != Own::default());
+    }
+
+    pub fn set_keep_copy(&mut self, on: bool) {
+        if self.keep_copy != on {
+            self.keep_copy = on;
+            save_choice("keep_copy", on);
+        }
+    }
+
+    pub fn set_auto_update(&mut self, on: bool) {
+        self.auto_update = on;
+        save_choice("auto_update", on);
+    }
+
+    fn check_update(&mut self, quiet: bool, ctx: &egui::Context) {
+        self.quiet_check = quiet;
+        self.update = Update::Checking;
+        spawn_update_check(self.tx.clone(), ctx.clone());
+    }
+
+    /// Goes back from a question. A download that is going on stops first.
+    pub fn close_dialog(&mut self) {
+        if matches!(self.dialog, Some(Dialog::Updating(_))) {
+            self.act = Some(Act::CancelUpdate);
         } else {
-            BTreeSet::new()
+            self.dialog = None;
         }
     }
 
-    /// Same, but nothing for a game that is switched off on the review page.
-    /// The page that is open always counts.
-    pub fn planned(&self, g: &GameFull) -> BTreeSet<String> {
-        match &self.screen {
-            Screen::Game(id) if *id == g.id => self.chosen(g),
-            _ if self.skipped.contains(&g.id) => BTreeSet::new(),
-            _ => self.chosen(g),
+    fn update_known(&mut self, res: Result<Found, String>) {
+        let quiet = std::mem::take(&mut self.quiet_check);
+        if quiet && res.is_err() {
+            // Nobody asked, so being offline is nothing to bother anyone with.
+            self.update = Update::NotAsked;
+            return;
         }
+        if let (true, Ok(Found { app: Some(new), .. })) = (quiet, &res) {
+            self.offer = Some(new.clone());
+        }
+        self.update = Update::Known(res);
     }
 
-    /// Adds or removes one change by hand.
-    pub fn toggle(&mut self, g: &GameFull, opt_id: &str) {
-        let mut ids = self.chosen(g);
-        if !ids.remove(opt_id) {
-            ids.insert(opt_id.to_string());
-        }
-        drop_orphans(&mut ids);
-        self.custom.insert(g.id.clone(), ids);
-        self.skipped.remove(&g.id);
+    pub fn open_page(&mut self, page: Page) {
+        // The time is filled in by the next frame.
+        self.leaving = Some((page, f64::NAN));
     }
 
-    /// Changes the answers. Games picked by hand follow only where the new answer
-    /// makes a difference, so the other hand-made choices stay.
-    pub fn set_answers(&mut self, new: Answers) {
-        for g in &self.games {
-            if let Some(ids) = self.custom.get_mut(&g.id) {
-                follow(ids, &preset(g, &self.answers), &preset(g, &new));
+    /// The page that is open, or about to be.
+    pub fn heading_for(&self) -> Page {
+        self.leaving.map_or(self.page, |l| l.0)
+    }
+
+    /// Lets the old page fade out before the next one opens.
+    fn turn_page(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        let mut out = 1.0;
+        if let Some((page, since)) = self.leaving {
+            let since = if since.is_nan() { now } else { since };
+            let left = widgets::fade_out(ctx, since, 0.09);
+            if left > 0.0 && (page != self.page || self.outcome.is_some()) {
+                self.leaving = Some((page, since));
+                out = left;
+            } else {
+                self.leaving = None;
+                self.outcome = None;
+                self.page = page;
+                self.moved();
+                nav::to_list();
             }
         }
-        self.answers = new;
-        self.answers.save();
+        let id = egui::Id::new(("page", self.page, self.job.is_some(), self.outcome.is_some(), self.loading));
+        self.shown = out * widgets::appear(ctx, id, 0.12);
+    }
+
+    /// Something else is shown now, so messages about the last thing go.
+    pub fn moved(&mut self) {
+        self.fresh = true;
+        self.note = None;
+        self.show_details = false;
+        (self.copy_folder_error, self.folder_error) = (None, None);
     }
 
     fn scan(&mut self, ctx: &egui::Context) {
         self.loading = true;
+        self.checked = (0, 0);
+        self.seen.clear();
         self.load_error = None;
         spawn_scan_all(self.tx.clone(), ctx.clone());
     }
 
-    /// Begins a run. `games`: id, the changes picked, and the worker's arguments.
-    fn start(
-        &mut self,
-        kind: JobKind,
-        games: Vec<(String, BTreeSet<String>, Vec<String>)>,
-        ctx: &egui::Context,
-    ) {
+    /// Begins a run. `jobs`: each game's id and changes. `args` go to the worker.
+    fn start(&mut self, kind: JobKind, jobs: Vec<SlimJob>, args: &[&str], ctx: &egui::Context) {
         self.dialog = None;
-        self.outcome = None;
-        self.show_details = false;
-        let (mut runs, mut work, mut guesses) = (Vec::new(), Vec::new(), Vec::new());
-        for (id, picked, args) in games {
-            let Some(g) = self.game(&id) else { continue };
-            let bytes = match kind {
-                JobKind::Slim => gain(g, &picked),
-                _ => g.backup_bytes,
-            };
-            guesses.push((bytes, self.times.get(&time_key(kind, &id), bytes)));
-            runs.push(Run { name: g.name.clone(), id, picked, bytes, result: None });
-            work.push(args);
+        self.moved();
+        let (mut runs, mut work) = (Vec::new(), Vec::new());
+        for (id, options) in jobs {
+            let Some(g) = self.games.iter().find(|g| g.id == id) else { continue };
+            let mut line = game_args(&id, args[0]);
+            if kind == JobKind::Slim {
+                line.extend(["--options".to_string(), options.join(",")]);
+            }
+            line.extend(args[1..].iter().map(|a| a.to_string()));
+            work.push(line);
+            runs.push(Run::new(kind, g, &options));
         }
         if runs.is_empty() {
             return;
         }
-        self.job = Some(Job {
-            kind,
-            games: runs,
-            index: 0,
-            detail: "Getting ready".to_string(),
-            began: Instant::now(),
-            pace: Pace::new(guesses),
-        });
-        self.screen = Screen::Working;
+        self.job = Some(Job::new(kind, runs, self.keep_copy, &self.times));
         spawn_work(work, self.tx.clone(), ctx.clone());
-    }
-
-    /// Same, for actions without choices.
-    fn start_plain(&mut self, kind: JobKind, ids: Vec<String>, action: &str, ctx: &egui::Context) {
-        let games = ids.into_iter().map(|id| {
-            let args = game_args(&id, action);
-            (id, BTreeSet::new(), args)
-        });
-        self.start(kind, games.collect(), ctx);
     }
 
     fn run(&mut self, act: Act, ctx: &egui::Context) {
         // Never start a second operation while one is running.
-        let busy = self.job.is_some() || self.loading;
+        let busy = self.busy();
+        let plain = |ids: Vec<String>| ids.into_iter().map(|id| (id, Vec::new())).collect();
         match act {
-            Act::Go(screen) => {
-                self.show_details = false;
-                self.screen = screen;
-            }
             Act::Rescan if !busy => self.scan(ctx),
-            Act::Ask(d) => {
-                self.copy_folder_error = None;
-                self.dialog = Some(d);
-            }
-            Act::CloseDialog => self.dialog = None,
             Act::Slim(jobs) if !busy => {
-                let keep = self.keep_copy;
-                let games = jobs.into_iter().map(|(id, _, options)| {
-                    let mut args = game_args(&id, "--apply");
-                    args.extend(["--options".to_string(), options.join(",")]);
-                    if !keep {
-                        args.push("--no-backup".to_string());
-                    }
-                    (id, options.into_iter().collect(), args)
-                });
-                self.start(JobKind::Slim, games.collect(), ctx);
+                let args: &[&str] =
+                    if self.keep_copy { &["--apply"] } else { &["--apply", "--no-backup"] };
+                self.start(JobKind::Slim, jobs, args, ctx);
             }
             Act::Undo(id) if !busy => {
-                self.start_plain(JobKind::Undo, vec![id], "--restore", ctx);
+                self.start(JobKind::Undo, plain(vec![id]), &["--restore"], ctx);
             }
-            Act::RemoveCopy(id) if !busy => {
-                self.start_plain(JobKind::RemoveCopy, vec![id], "--delete-backup", ctx);
+            Act::Redownload(id) if !busy => {
+                self.start(JobKind::Redownload, plain(vec![id]), &["--redownload"], ctx);
             }
-            Act::RemoveAllCopies(ids) if !busy => {
-                self.start_plain(JobKind::RemoveCopy, ids, "--delete-backup", ctx);
+            Act::RemoveCopies(ids) if !busy => {
+                self.start(JobKind::RemoveCopy, plain(ids), &["--delete-backup"], ctx);
             }
-            Act::SetCopyFolder(pick) if !busy && !self.copy_folder_busy => {
-                self.copy_folder_busy = true;
+            Act::SteamSetup(id) if !busy => {
+                let args = &["--apply-launch-options"];
+                self.start(JobKind::SteamSetup, plain(vec![id]), args, ctx);
+            }
+            Act::SetCopyFolder(pick) if !busy && !self.settings_busy => {
+                self.settings_busy = true;
                 self.copy_folder_error = None;
                 spawn_copy_folder(pick, self.tx.clone(), ctx.clone());
             }
-            Act::SteamSetup(id) if !busy => {
-                self.start_plain(JobKind::SteamSetup, vec![id], "--apply-launch-options", ctx);
+            Act::AddGameFolder if !busy && !self.settings_busy => {
+                self.settings_busy = true;
+                self.folder_error = None;
+                spawn_game_folder(None, self.tx.clone(), ctx.clone());
             }
-            Act::OpenFolder(path) => {
-                let _ = std::process::Command::new("explorer").arg(path).spawn();
+            Act::RemoveGameFolder(path) if !busy && !self.settings_busy => {
+                self.settings_busy = true;
+                self.folder_error = None;
+                spawn_game_folder(Some(path), self.tx.clone(), ctx.clone());
+            }
+            Act::CheckUpdate if !matches!(self.update, Update::Checking) => {
+                self.check_update(false, ctx);
+            }
+            Act::UpdateApp(version) if !busy && !self.settings_busy => {
+                let stop = Arc::new(AtomicBool::new(false));
+                self.stop_update = Some(stop.clone());
+                self.fetched = (0, 0);
+                self.dialog = Some(Dialog::Updating(version));
+                spawn_app_update(stop, self.tx.clone(), ctx.clone());
+            }
+            Act::CancelUpdate => {
+                if let Some(stop) = &self.stop_update {
+                    stop.store(true, Ordering::Relaxed);
+                }
+            }
+            Act::Open(what) => {
+                let _ = std::process::Command::new("explorer").arg(what).spawn();
             }
             Act::Quit => {
                 self.quitting = true;
@@ -554,53 +689,86 @@ impl FgSlimApp {
         }
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
+                BackendMsg::GameScanned { total, game } => {
+                    self.checked = (self.checked.0 + 1, total);
+                    self.seen.insert(game.id.clone());
+                    // The rest is updated and sorted at the end, so nothing jumps around in between.
+                    if !self.games.iter().any(|g| g.id == game.id) {
+                        Rc::make_mut(&mut self.games).push(*game);
+                    }
+                }
                 BackendMsg::AllScanned(res) => {
                     self.loading = false;
                     match res {
                         Ok(list) => {
-                            self.games = by_size(list.games);
+                            self.checked_at = Some(Instant::now());
+                            self.games = Rc::new(by_size(list.games));
                             self.scripts_version = list.version;
-                            // Hand-made choices may be about options that are gone now.
-                            let games = &self.games;
-                            self.custom.retain(|id, ids| {
-                                let Some(g) = games.iter().find(|g| g.id == *id) else {
-                                    return false;
-                                };
-                                let had = !ids.is_empty();
-                                ids.retain(|p| g.options.iter().any(|o| o.id == *p));
-                                drop_orphans(ids);
-                                // All done, so the answers apply again.
-                                !(had && ids.is_empty())
-                            });
+                            self.folders = list.libraries;
+                            self.forget_done_choices();
                         }
                         Err(e) => self.load_error = Some(e),
                     }
-                }
-                BackendMsg::Step { index, current, total, message } => {
-                    if let Some(j) = &mut self.job {
-                        j.index = index;
-                        j.detail = message;
-                        j.pace.step(current, total, j.began.elapsed().as_secs_f64());
+                    // After the first look at the games, so the two don't slow each other down.
+                    if self.auto_update && !std::mem::replace(&mut self.auto_checked, true) && self.can_update {
+                        self.check_update(true, ctx);
                     }
                 }
-                BackendMsg::GameDone { index, res } => self.game_done(index, res),
+                BackendMsg::Step { index, at } => {
+                    if let Some(j) = &mut self.job {
+                        j.step(index, at);
+                    }
+                }
+                BackendMsg::GameDone { index, res } => {
+                    if let Some(job) = &mut self.job {
+                        let games = Rc::make_mut(&mut self.games);
+                        job.game_done(index, res, games, &mut self.times);
+                    }
+                }
                 BackendMsg::AllDone => {
                     if let Some(job) = self.job.take() {
-                        self.outcome = Some(Outcome {
-                            kind: job.kind,
-                            games: job.games.into_iter().filter_map(|r| r.result).collect(),
-                        });
-                        self.show_details = false;
-                        self.screen = Screen::Done;
+                        let out = job.finish();
+                        if out.kind.in_background() {
+                            self.note = Some(out.note());
+                        } else {
+                            self.outcome = Some(out);
+                            self.sel = None;
+                            self.fresh = true;
+                        }
                     }
                     // Finds what is left to trim now. Nobody has to wait for that.
                     self.scan(ctx);
                 }
                 BackendMsg::CopyFolder(res) => {
-                    self.copy_folder_busy = false;
+                    self.settings_busy = false;
                     match res {
                         Some(Ok(folder)) => self.copy_folder = folder,
                         Some(Err(e)) => self.copy_folder_error = Some(e),
+                        None => {}
+                    }
+                }
+                BackendMsg::GameFolders(res) => {
+                    self.settings_busy = false;
+                    match res {
+                        Some(Ok(folders)) => {
+                            self.folders = folders;
+                            self.scan(ctx);
+                        }
+                        Some(Err(e)) => self.folder_error = Some(e),
+                        None => {}
+                    }
+                }
+                BackendMsg::Update(res) => self.update_known(res),
+                BackendMsg::Fetched(got, size) => self.fetched = (got, size),
+                BackendMsg::Installed(res) => {
+                    self.stop_update = None;
+                    self.dialog = None;
+                    match res {
+                        Some(Ok(())) => {
+                            self.quitting = true;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        Some(Err(e)) => self.note = Some(Note { text: e, bad: true }),
                         None => {}
                     }
                 }
@@ -608,71 +776,68 @@ impl FgSlimApp {
         }
     }
 
-    /// Notes what one game of the run came to, and updates the library to match.
-    fn game_done(&mut self, index: usize, res: Result<Finished, String>) {
-        let Some(job) = &mut self.job else { return };
-        let secs = job.pace.game_done(job.began.elapsed().as_secs_f64());
-        job.index = (index + 1).min(job.games.len() - 1);
-        job.detail = "Getting ready".to_string();
-        let kind = job.kind;
-        let Some(run) = job.games.get_mut(index) else { return };
-        let g = self.games.iter_mut().find(|g| g.id == run.id);
-        let mut result = GameResult {
-            id: run.id.clone(),
-            name: run.name.clone(),
-            before: g.as_ref().map_or(Usage::default(), |g| Usage {
-                game: g.total_bytes,
-                copy: g.backup_bytes,
-            }),
-            after: Usage::default(),
-            error: None,
-        };
-        result.after = result.before;
-        match res {
-            // The worker reports "No ... backup found" as a success.
-            Ok(f) if kind == JobKind::Undo && f.summary.starts_with("No ") => {
-                result.error = Some(f.summary);
+    /// A game's own choices may be about things that are gone now.
+    fn forget_done_choices(&mut self) {
+        let games = &self.games;
+        self.own.retain(|id, own| {
+            let Some(g) = games.iter().find(|g| g.id == *id) else { return false };
+            own.topics.retain(|q, _| questions::at_stake(g, QUESTIONS[*q].topic) > 0);
+            own.extras.retain(|id, _| g.options.iter().any(|o| o.id == *id));
+            *own != Own::default()
+        });
+    }
+
+    /// Buttons that do the same on every page.
+    fn pressed(&mut self, btn: Btn) {
+        let running = self.job.as_ref().is_some_and(|j| !j.kind.in_background());
+        if self.dialog.is_some() {
+            if btn == Btn::B {
+                self.close_dialog();
             }
-            Ok(f) => {
-                result.before = Usage { game: f.old_total_bytes, copy: f.old_backup_bytes };
-                result.after = Usage { game: f.new_total_bytes, copy: f.backup_bytes };
-                if let Some(g) = g {
-                    // Some games count only their main archive, so carry over the difference.
-                    g.total_bytes =
-                        (g.total_bytes + f.new_total_bytes).saturating_sub(f.old_total_bytes);
-                    (g.has_backup, g.backup_bytes) = (f.has_backup, f.backup_bytes);
-                    if kind == JobKind::Slim {
-                        g.options.retain(|o| !run.picked.contains(&o.id));
-                        (g.updated, g.outdated_backup_bytes) = (false, 0);
+        } else if !running && self.outcome.is_none() {
+            let at = PAGES.iter().position(|p| *p == self.heading_for()).unwrap_or(0);
+            match btn {
+                Btn::TabLeft => self.open_page(PAGES[(at + PAGES.len() - 1) % PAGES.len()]),
+                Btn::TabRight => self.open_page(PAGES[(at + 1) % PAGES.len()]),
+                Btn::B if self.page != Page::Games => self.open_page(Page::Games),
+                Btn::X if self.page == Page::Games && !self.busy() => {
+                    let plan = self.view().plan();
+                    if !plan.is_empty() {
+                        self.dialog = Some(Dialog::Review(plan));
                     }
                 }
-                if matches!(kind, JobKind::Slim | JobKind::Undo) && run.bytes > 0 {
-                    self.times.put(time_key(kind, &run.id), secs, run.bytes);
-                }
+                Btn::Y => self.act = Some(Act::Rescan),
+                _ => {}
             }
-            Err(e) => result.error = Some(e),
         }
-        run.result = Some(result);
     }
 }
 
-fn time_key(kind: JobKind, id: &str) -> String {
-    format!("{kind:?}:{id}")
-}
-
 impl eframe::App for FgSlimApp {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.focused.store(raw.focused, Ordering::Relaxed);
+        self.pressed.extend(nav::read_keys(raw));
+        while let Ok(btn) = self.pad.try_recv() {
+            nav::from_pad();
+            self.pressed.push(btn);
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if !self.started {
             self.started = true;
+            spawn_tidy();
             self.scan(ctx);
         }
+        #[cfg(feature = "shots")]
+        self.next_shot(ctx);
+        // A screen this small is most likely held in the hands.
+        let small = ctx.input(|i| i.viewport().monitor_size).is_some_and(|m| m.x > 0.0 && m.x <= 1290.0 && m.y <= 810.0);
+        theme::set_handheld(small || cfg!(feature = "shots") && std::env::var_os("FG_HANDHELD").is_some());
         self.poll(ctx);
 
         // Closing mid-way could leave a game half changed, so ask first.
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.job.is_some()
-            && !self.quitting
-        {
+        if ctx.input(|i| i.viewport().close_requested()) && self.job.is_some() && !self.quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.dialog = Some(Dialog::Quit);
         }
@@ -680,7 +845,19 @@ impl eframe::App for FgSlimApp {
             self.dialog = None;
         }
 
+        // Never in the middle of something else.
+        if self.offer.is_some() && self.dialog.is_none() && self.outcome.is_none() && !self.busy() {
+            self.dialog = self.offer.take().map(Dialog::NewVersion);
+        }
+
+        for btn in std::mem::take(&mut self.pressed) {
+            if let Some(btn) = nav::press(ctx, btn) {
+                self.pressed(btn);
+            }
+        }
+        self.turn_page(ctx);
         self.draw(ctx);
+        nav::end_frame(ctx);
         if let Some(act) = self.act.take() {
             self.run(act, ctx);
             ctx.request_repaint();
@@ -688,47 +865,16 @@ impl eframe::App for FgSlimApp {
     }
 }
 
-/// The app icon: a life bar with its peach "space you get back" part.
 fn app_icon() -> egui::IconData {
     const S: usize = 64;
-    let mut rgba = vec![0u8; S * S * 4];
-    let bars = [(16.0, 28.0, 0.42), (36.0, 48.0, 0.68)];
-    for y in 0..S {
-        for x in 0..S {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let r = 15.0;
-            let dx = (r - fx).max(fx - (S as f32 - r)).max(0.0);
-            let dy = (r - fy).max(fy - (S as f32 - r)).max(0.0);
-            let alpha = (r + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
-            let mut c = [73u8, 52, 94];
-            for (top, bottom, split) in bars {
-                if fy >= top && fy < bottom {
-                    let left = 8.0 + (bottom - fy) * 0.55;
-                    let t = (fx - left) / 41.0;
-                    if (0.0..split - 0.03).contains(&t) {
-                        c = [255, 248, 244];
-                    } else if (split + 0.03..1.0).contains(&t) {
-                        c = [255, 171, 130];
-                    }
-                }
-            }
-            let i = (y * S + x) * 4;
-            rgba[i..i + 3].copy_from_slice(&c);
-            rgba[i + 3] = (alpha * 255.0) as u8;
-        }
-    }
-    egui::IconData {
-        rgba,
-        width: S as u32,
-        height: S as u32,
-    }
+    egui::IconData { rgba: icon::draw(S), width: S as u32, height: S as u32 }
 }
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1160.0, 780.0])
-            .with_min_inner_size([920.0, 640.0])
+            .with_inner_size([1360.0, 860.0])
+            .with_min_inner_size([1040.0, 640.0])
             .with_icon(Arc::new(app_icon()))
             .with_title("FG-Slim"),
         ..Default::default()
@@ -743,28 +889,58 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use backend::SlimOption;
 
-    #[test]
-    fn the_main_colour_ignores_black_and_white_backgrounds() {
-        let icon = |other: [u8; 3]| {
-            image::RgbaImage::from_fn(10, 10, |x, y| match (x, y) {
-                (0..=1, _) => image::Rgba([other[0], other[1], other[2], 255]),
-                (2, 0) => image::Rgba([0, 0, 200, 255]),
-                (_, 0..=4) => image::Rgba([0, 0, 0, 255]),
-                _ => image::Rgba([255, 255, 255, 255]),
+    const GB: u64 = 1_000_000_000;
+
+    fn game(options: &[(&str, u64, bool)]) -> GameFull {
+        let mut g: GameFull = serde_json::from_value(serde_json::json!({
+            "id": "ggst", "name": "G", "app_id": "1", "installed": true, "game_dir": "",
+            "launch_options_note": "", "has_backup": false, "backup_bytes": 0, "total_bytes": 30 * GB,
+        }))
+        .unwrap();
+        g.options = options
+            .iter()
+            .map(|(id, gb, default)| SlimOption {
+                id: id.to_string(),
+                label: String::new(),
+                description: String::new(),
+                default: *default,
+                aggressive: false,
+                size_bytes: gb * GB,
+                count: 1,
             })
-        };
-        assert_eq!(main_color(&icon([180, 20, 10])), [180, 20, 10]);
-        let [r, g, b] = main_color(&image::RgbaImage::from_pixel(4, 4, image::Rgba([9, 9, 9, 255])));
-        assert!(r == g && g == b);
+            .collect();
+        g
     }
 
     #[test]
-    fn a_new_answer_keeps_other_hand_made_choices() {
+    fn games_are_grouped_by_what_can_still_be_done() {
+        let a = Answers::default();
+        let mut g = game(&[("tier_1", 5, true), ("tier_5", 1, false)]);
+        assert_eq!(group(&g, &a), Group::Ready);
+        g.last_options = vec!["tier_1".into()];
+        // The story files are back, which only an update does.
+        g.updated = true;
+        assert_eq!(group(&g, &a), Group::Updated);
+        (g.updated, g.options) = (false, g.options.split_off(1));
+        assert_eq!(group(&g, &a), Group::Trimmed);
+        // Now the music should go as well.
+        let mut no_music = a.clone();
+        no_music.set(4, 1);
+        assert_eq!(group(&g, &no_music), Group::Ready);
+        g.installed = false;
+        assert_eq!(group(&g, &a), Group::Absent);
+    }
+
+    #[test]
+    fn extras_only_go_when_asked_for() {
+        let g = game(&[("tier_1", 5, true), ("new_thing", 2, false), ("compact", 1, true)]);
         let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
-        // By hand: kept "story" although the answers remove it, and removed "music_off".
-        let mut ids = set(&["gallery", "music_off"]);
-        follow(&mut ids, &set(&["story", "gallery"]), &set(&["story", "stages"]));
-        assert_eq!(ids, set(&["music_off", "stages"]));
+        let a = Answers::default();
+        assert_eq!(chosen(&g, &a, None), set(&["tier_1", "compact"]));
+        let extras = [("new_thing".to_string(), true), ("compact".to_string(), false)];
+        let own = Own { extras: extras.into(), ..Default::default() };
+        assert_eq!(chosen(&g, &a, Some(&own)), set(&["tier_1", "new_thing"]));
     }
 }

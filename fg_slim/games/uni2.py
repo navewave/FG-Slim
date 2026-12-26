@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Set
 
-from fg_slim.core import compact, silence, sparse
+from fg_slim.core import compact, silence, sparse, steps
 from fg_slim.core.base import GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_wmv_bytes
 from fg_slim.core.steam import dir_size_bytes
@@ -206,6 +206,7 @@ class UNI2Module(GameModule):
 
     def apply(self, game_dir: Path, selected_ids: Set[str], keep_backup: bool = True, progress_cb: ProgressCb = None) -> str:
         arcs = [a for a in _scan_uni2_archives(game_dir) if a.category in selected_ids]
+        arcs.sort(key=lambda a: a.category)  # one kind after the other
         movies = _find_wmv_movies(game_dir) if "movies" in selected_ids else []
         songs = _songs(game_dir) if "music_off" in selected_ids and compact.supported() else []
         total_steps = len(arcs) + len(movies) + len(songs)
@@ -214,16 +215,19 @@ class UNI2Module(GameModule):
 
         orig_total = dir_size_bytes(game_dir)
         step = 0
+        at = steps.along([a.category for a in arcs] + ["movies"] * len(movies) + ["music_off"] * len(songs))
         for a in arcs:
+            at(step)
             step += 1
             if progress_cb:
-                progress_cb(step, total_steps, f"Stubbing {a.category}: {a.arc_path.name}")
+                progress_cb(step, total_steps, a.arc_path.name)
             _stub_uni2_archive(a, game_dir, keep_backup)
 
         if movies:
             wmv_stub = get_dummy_wmv_bytes()
             bdir = game_dir / "_fg_slim_backup"
             for p in movies:
+                at(step)
                 step += 1
                 if keep_backup:
                     dst = bdir / p.relative_to(game_dir)
@@ -232,16 +236,18 @@ class UNI2Module(GameModule):
                         sparse.move_file(p, dst)
                 p.write_bytes(wmv_stub)
                 if progress_cb:
-                    progress_cb(step, total_steps, f"Stubbing {p.name}")
+                    progress_cb(step, total_steps, p.name)
 
         for p in songs:
+            at(step)
             step += 1
             backup = game_dir / "_fg_slim_backup" / p.relative_to(game_dir) if keep_backup else None
             silence.shrink_file(p, silence.ogg(p.read_bytes()), backup)
             if progress_cb:
-                progress_cb(step, total_steps, f"Silencing {p.name}")
+                progress_cb(step, total_steps, p.name)
 
         if "compact" in selected_ids:
+            steps.begin(["compact"], progress_cb)
             compact.compress_files(_compact_targets(game_dir), progress_cb)
 
         new_total = dir_size_bytes(game_dir)

@@ -15,7 +15,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
-from fg_slim.core import sparse
+from fg_slim.core import gentle, sparse, steps
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_wmv_bytes, get_silent_ogg_bytes
 from fg_slim.core.steam import dir_size_bytes
@@ -193,10 +193,12 @@ class BBCFModule(GameModule):
             return "Nothing selected."
 
         orig_total = dir_size_bytes(game_dir)
-        with ProcessPoolExecutor(max(1, min(12, (os.cpu_count() or 2) - 2))) as pool:
+        at = steps.along([j[2] for j in jobs])
+        with ProcessPoolExecutor(gentle.workers(12)) as pool:
             for i, _ in enumerate(pool.map(_shrink_file, jobs, chunksize=8), 1):
-                if progress_cb and (i % 100 == 0 or i == len(jobs)):
-                    progress_cb(i, len(jobs), f"Processing {jobs[i - 1][0].name}")
+                at(i)
+                if progress_cb and (i % 20 == 0 or i == len(jobs)):
+                    progress_cb(i, len(jobs), jobs[i - 1][0].name)
 
         new_total = dir_size_bytes(game_dir)
         return f"BBCF slimmed: {orig_total/1e9:.2f} GB -> {new_total/1e9:.2f} GB (saved {(orig_total-new_total)/1e9:.2f} GB)"

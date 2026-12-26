@@ -18,13 +18,12 @@ Supports:
 from __future__ import annotations
 
 import hashlib
-import os
 import struct
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from fg_slim.core import compact, pcm, sparse, ue4_textures
+from fg_slim.core import compact, gentle, pcm, sparse, steps, ue4_textures
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.steam import dir_size_bytes, file_size_on_disk, require_space_for
 
@@ -181,7 +180,7 @@ def _textures(game_dir: Path) -> Dict[Path, List[int]]:
                         found.append(i)
         return found
 
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(gentle.workers(4)) as pool:
         return {p: found for p, found in zip(paks, pool.map(scan, paks)) if found}
 
 
@@ -508,16 +507,14 @@ class Tekken7Module(GameModule):
         if "movies_story" in selected_ids and (mdir / "Story").is_dir():
             files = [p for p in (mdir / "Story").rglob("*.usm") if p.is_file() and p.stat().st_size > 0]
             if files:
-                if progress_cb:
-                    progress_cb(1, 5, f"Stubbing {len(files)} Story movies")
+                steps.begin(["movies_story"], progress_cb)
                 _stub_files(files, game_dir, keep_backup)
                 did = True
 
         if "movies_gallery" in selected_ids and (mdir / "Gallery").is_dir():
             files = [p for p in (mdir / "Gallery").rglob("*.usm") if p.is_file() and p.stat().st_size > 0]
             if files:
-                if progress_cb:
-                    progress_cb(2, 5, f"Stubbing {len(files)} Gallery movies")
+                steps.begin(["movies_gallery"], progress_cb)
                 _stub_files(files, game_dir, keep_backup)
                 did = True
 
@@ -527,12 +524,12 @@ class Tekken7Module(GameModule):
                 if p.name.lower() in OPTIONAL_UI_MOVIES and p.stat().st_size > 0
             ]
             if files:
-                if progress_cb:
-                    progress_cb(3, 5, f"Stubbing {len(files)} optional UI movies")
+                steps.begin(["movies_ui"], progress_cb)
                 _stub_files(files, game_dir, keep_backup)
                 did = True
 
         if selected_ids & {"replaced", "gallery_art"}:
+            steps.begin(selected_ids & {"replaced", "gallery_art"}, progress_cb)
             todo: Dict[Path, List[sparse.Range]] = {}
             for key, per_pak in _pak_ranges(game_dir).items():
                 if key in selected_ids:
@@ -543,7 +540,7 @@ class Tekken7Module(GameModule):
                 if not sparse.still_allocated(pak, parts):
                     continue
                 if progress_cb:
-                    progress_cb(4, 5, f"Freeing unused files in {pak.name}")
+                    progress_cb(0, 0, pak.name)
                 bak = (bdir / pak.relative_to(game_dir)).with_suffix(".pak.ranges") if keep_backup else None
                 sparse.punch(pak, parts, bak)
                 did = True
@@ -551,10 +548,12 @@ class Tekken7Module(GameModule):
         music_key = next((k for k in ("music_off", "music_smaller") if k in selected_ids), None)
         if music_key:
             change = _silent_song if music_key == "music_off" else _smaller_song
-            verb = "Silencing" if music_key == "music_off" else "Shrinking"
-            with ProcessPoolExecutor(max(1, min(8, (os.cpu_count() or 2) - 2))) as pool:
-                for pak, places in _music(game_dir)[music_key].items():
-                    label = f"{verb} music in {pak.name}"
+            steps.begin([music_key], progress_cb)
+            with ProcessPoolExecutor(gentle.workers(8)) as pool:
+                songs = _music(game_dir)[music_key]
+                for pak, report in steps.by_size(progress_cb, list(songs)):
+                    places = songs[pak]
+                    label = pak.name
                     bak = (bdir / pak.relative_to(game_dir)).with_suffix(".pak.ranges") if keep_backup else None
                     did |= bool(
                         _change_files(
@@ -562,35 +561,37 @@ class Tekken7Module(GameModule):
                             places,
                             lambda data: pool.submit(change, data).result(),
                             bak,
-                            progress_cb and (lambda i: progress_cb(i, len(places), label)),
+                            report and (lambda i: report(i, len(places), label)),
                         )
                     )
                     # This only pays off once the archive is compressed.
                     if progress_cb:
-                        progress_cb(5, 5, f"Compressing {pak.name}")
+                        progress_cb(0, 0, f"Packing {pak.name}")
                     compact.compress(pak)
 
         if "textures_1024" in selected_ids:
-            for pak, places in _textures(game_dir).items():
+            steps.begin(["textures_1024"], progress_cb)
+            textures = _textures(game_dir)
+            for pak, report in steps.by_size(progress_cb, list(textures)):
+                places = textures[pak]
                 packed = compact.is_compressed(pak)
-                label = f"Shrinking textures in {pak.name}"
+                label = pak.name
                 bak = (bdir / pak.relative_to(game_dir)).with_suffix(".pak.ranges") if keep_backup else None
                 did |= bool(
                     _shrink_textures(
-                        pak, places, bak, progress_cb and (lambda i: progress_cb(i, len(places), label))
+                        pak, places, bak, report and (lambda i: report(i, len(places), label))
                     )
                 )
                 if packed:  # one at a time, so only one archive is unpacked at any moment
                     if progress_cb:
-                        progress_cb(5, 5, f"Compressing {pak.name}")
+                        progress_cb(0, 0, f"Packing {pak.name}")
                     compact.compress(pak)
 
         # Last, because writing to a compressed file unpacks it.
         packable = [p for p in _compact_targets(game_dir) if not compact.is_compressed(p)]
         if "compact" in selected_ids and packable:
-            if progress_cb:
-                progress_cb(5, 5, "Compressing archives (this takes a few minutes)")
-            compact.compress_files(packable)
+            steps.begin(["compact"], progress_cb)
+            compact.compress_files(packable, progress_cb)
             did = True
 
         if not did:

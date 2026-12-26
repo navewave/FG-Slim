@@ -92,8 +92,8 @@ class HistoryTest(unittest.TestCase):
     def test_nothing_reported_without_an_update(self):
         self.assertFalse(self.status()["updated"])
         self.slim("pak", "movie")
-        self.assertEqual(self.status(), {
-            "updated": False, "last_options": ["movie", "pak"], "outdated_backup_bytes": 0})
+        st = self.status()
+        self.assertEqual((st["updated"], st["last_options"], st["outdated_backup_bytes"]), (False, ["movie", "pak"], 0))
 
     def test_undo_without_an_update_restores_everything(self):
         self.slim("pak", "movie")
@@ -169,14 +169,35 @@ class HistoryTest(unittest.TestCase):
         self.patch_pak()
         self.assertEqual(self.slim(offered=()), history.NOTHING)
         self.assertEqual(self.pak.read_bytes(), b"PATCHED--2")
-        self.assertEqual(self.status(), {
-            "updated": False, "last_options": ["pak"], "outdated_backup_bytes": 0})
+        st = self.status()
+        self.assertEqual((st["updated"], st["last_options"], st["outdated_backup_bytes"]), (False, ["pak"], 0))
 
     def test_unknown_build_changes_nothing(self):
         self.slim("pak")
         self.patch_pak(build="")
         self.assertEqual(self.status()["outdated_backup_bytes"], 0)
         self.assertFalse(self.status()["updated"])
+
+    def test_remembers_what_each_change_freed(self):
+        run = lambda ids, sizes, was: history.slim(self.mod, self.dir, ids, sizes, True, None, was)
+        run({"pak"}, {"pak": 5, "movie": 3}, 20)
+        run({"movie"}, {"movie": 3}, 15)
+        st = self.status()
+        self.assertEqual((st["was_bytes"], st["removed"]), (20, {"movie": 3, "pak": 5}))
+        self.assertGreater(st["trimmed_at"], 0)
+        self.patch_pak()
+        run({"pak"}, {"pak": 2}, 17)  # the update put back only a part
+        st = self.status()
+        self.assertEqual((st["was_bytes"], st["removed"]), (20, {"movie": 3, "pak": 5}))
+
+    def test_an_older_record_never_claims_a_first_size(self):
+        self.slim("pak")
+        rec = scan_cache.read("trim_fake.json")
+        del rec["was"], rec["removed"], rec["at"]
+        scan_cache.save("trim_fake.json", rec)
+        self.assertEqual(self.status()["was_bytes"], 0)
+        history.slim(self.mod, self.dir, {"movie"}, {"movie": 3}, True, None, 12)
+        self.assertEqual(self.status()["was_bytes"], 0)
 
     def test_pak_bak_games(self):
         mod = FakePak()

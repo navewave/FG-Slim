@@ -102,6 +102,22 @@ class CopiesTest(unittest.TestCase):
         self.round_trip(Loose(), self.movie, b"MOVIE")
         self.round_trip(Pak(), self.pak, b"ORIGINAL")
 
+    def test_restoring_reports_every_byte(self):
+        self.pak.write_bytes(b"x" * 9_000_000)
+        for other in (False, True):
+            if other:
+                self.other_drive()
+            copies.set_folder(self.place)
+            copies.prepare(Loose(), self.game)
+            Loose().apply(self.game, set())
+            steps = []
+            with sparse.watched(len(b"MOVIE"), lambda *s: steps.append(s)):
+                Loose().restore(self.game)
+            copies.remove_empty(self.game)
+            self.assertEqual(steps[-1][:2], (5, 5))
+            self.assertIn("movie.mp4", steps[-1][2])
+            self.assertEqual(self.movie.read_bytes(), b"MOVIE")
+
     def test_round_trip_on_another_drive(self):
         self.other_drive()
         copies.set_folder(self.place)

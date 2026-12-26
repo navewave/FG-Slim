@@ -15,7 +15,7 @@ import struct
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set
 
-from fg_slim.core import compact, silence, sparse
+from fg_slim.core import compact, silence, sparse, steps
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_wmv_bytes
 from fg_slim.core.steam import dir_size_bytes
@@ -251,7 +251,9 @@ class P4AUModule(GameModule):
             if oid in selected_ids
             for p in groups.get(oid, [])
         ]
+        at = steps.along([oid for oid, _ in work])
         for idx, (oid, p) in enumerate(work, 1):
+            at(idx - 1)
             new = wmv_stub if oid == "movies" else _emptied(p.read_bytes(), oid)
             if not new:
                 continue
@@ -261,17 +263,19 @@ class P4AUModule(GameModule):
                 if not dst.exists():
                     sparse.move_file(p, dst)
             p.write_bytes(new)
-            if progress_cb and (idx % 50 == 0 or idx == len(work)):
-                progress_cb(idx, len(work), f"Processing {p.name}")
+            if progress_cb and (idx % 20 == 0 or idx == len(work)):
+                progress_cb(idx, len(work), p.name)
 
         if "music_off" in selected_ids and compact.supported():
+            steps.begin(["music_off"], progress_cb)
             songs = groups.get("music_off", [])
             for idx, p in enumerate(songs, 1):
                 silence.shrink_file(p, _silent_song(p.read_bytes()), bdir / p.relative_to(game_dir) if keep_backup else None)
                 if progress_cb and (idx % 10 == 0 or idx == len(songs)):
-                    progress_cb(idx, len(songs), f"Silencing {p.name}")
+                    progress_cb(idx, len(songs), p.name)
 
         if "compact" in selected_ids:
+            steps.begin(["compact"], progress_cb)
             compact.compress_files(groups.get("compact", []), progress_cb)
 
         new_total = dir_size_bytes(game_dir)

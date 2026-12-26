@@ -1,72 +1,50 @@
-# FG-Slim Status & Verification Log
+# FG-Slim status
+
+What FG-Slim removes from each game, and the quirks to know about. Sizes are measured on real installs. Songs, voices and pictures that go are replaced by silent or blank ones, unless noted.
 
 | Game | AppID | Engine | Orig Size | Slimmed Size | Saved | Status | Notes |
 |---|---:|---|---:|---:|---:|---|---|
-| Street Fighter V | 310950 | UE4.8 Pak v3 (AES) | 48.87 GB | 13.18 GB | 35.69 GB (-73.0%) | Pending | `SFV-Slim` is built in since Dec 23 (`games/sfv.py`, `core/ue48_assets.py`, `core/bcscale.py`). The size was measured on an install trimmed by `SFV-Slim` itself with the same cuts: story, gallery, shop, movies and music removed, DirectX 10 shaders stripped, fighter and stage textures at 512 px, every costume and stage kept. Output is identical to `SFV-Slim` on 11,451 texture cuts and 5,202 materials; undo byte-identical on copied archives. Optional, by hand only: alternate costumes (about 3.3 GB after the other cuts) and all stages but Training (about 4.6 GB). Unlike `SFV-Slim`, alternate costumes go for everyone or no one |
-| Guilty Gear -Strive- | 1384160 | UE4.25 Pak v9 | 32.09 GB | ~9.89 GB | ~22.2 GB | **PASS** | `GGST-Slim` is built in since Dec 23 (`core/pak_v9.py`, `core/ue425_textures.py`): output byte-identical to it on a sample archive |
-| Granblue Fantasy Versus: Rising | 2157560 | UE4.27 Pak v11 | 23.53 GB | 9.60 GB | 13.93 GB | **PASS** | Requires `-fileopenlog` |
-| Ultra Street Fighter IV | 45760 | MT Framework | 16.40 GB | 7.95 GB | 8.45 GB | **PASS** | Stubbed `.wmv` movies and their `.wma` soundtracks (3.58 GB) + lossless Windows LZX packing of `.emb/.ema/.emo/.bac/.emm`; optional ENG/JPN `.csb` voices (0.08 GB) |
-| Persona 4 Arena Ultimax | 1602010 | ArcSys / WMV | 23.05 GB | 9.93 GB | 13.12 GB | **PASS** | Stubbed 73 WMV movies (3.88 GB), silent story voices (3.49 GB), black story/gallery art (1.66 GB) + lossless Windows LZX packing; optional ENG/JPN battle voices (1.81 GB). Files must never be deleted: the game stops with "NotFindFile" |
-| Melty Blood: Type Lumina | 1372280 | French-Bread | 22.17 GB | 5.06 GB | 17.11 GB | **PASS** | Story art/data 5.38 GB (`data019.bin` + sparse media in `data005/008`), non-ENG langs 3.17 GB, story/gallery voices 2.38 GB (`data012.bin` sparse), gallery art 1.90 GB (`data020.bin` + `data010.bin` sparse), movies 0.29 GB; lossless Windows LZX packing 3.99 GB |
-| Under Night In-Birth II Sys:Celes | 2076010 | French-Bread | 16.47 GB | 2.50 GB | 13.97 GB | **PASS** | Gallery art 3.17 GB, story portraits 2.87 GB, story voices 2.52 GB, non-ENG langs 0.72 GB, movie 0.20 GB; lossless Windows LZX packing 4.49 GB |
-| Street Fighter 6 | 1364780 | RE Engine | 98.30 GB | 54.1 GB | 44.2 GB | **PASS** | All in place inside `re_chunk_000.pak` (index unchanged): 1,975 videos blanked 11.40 GB; jukebox and World Tour music and old end cards 2.7 GB (only music is silenced: other World Tour and commentary banks appear to hold sounds fights need); World Tour character and avatar textures 12.10 GB; stage and fighter textures halved 17.92 GB. Undo copies 55.5 GB in `_fg_slim_backup` |
-| BlazBlue: Cross Tag Battle | 702890 | ArcSys XOR FPAC | 25.98 GB | 10.40 GB | 15.58 GB (-60.0%) | **PASS** | Battle voices shipped as raw PCM, now MS-ADPCM like the game's own music (`compress_voices`, `core/adpcm.py`, needs numpy; median SNR 32 dB over 31,944 clips), lossless Windows LZX on art and data (3.9 GB), story voices silent, story/gallery art empty, opening movie stubbed. Files are no longer deleted (the game has a NotFindFile error). Chapter titles and gallery buttons kept. Installed files verified, 0 bad; undo byte-identical. Optional: silence JP or EN voices, about 0.8 GB each. |
-| BlazBlue Centralfiction | 586140 | ArcSys FPAC / WMV | 17.61 GB | 3.64 GB | 13.97 GB (-79.3%) | **PASS** | Story 5.71, arcade story 3.69 (now includes arcade dialogue voices 0.90 and arcade ending pictures 0.43), movies 2.12, gallery 1.94, interviews and ending music 0.28, Digital Extras 0.23. Files are no longer deleted (the game has a NotFindFile error): pictures are see-through, sounds are silent, scripts and text stay. All 12,952 changed files verified, 0 bad; undo byte-identical. LZX gains almost nothing here (packs are already zlib). |
-| The King of Fighters XV | 1498570 | UE4.26 Pak v11 (AES) | 49.57 GB | 10.07 GB | 39.50 GB | **PASS** | Repacked `pakchunk0` stubbing 112 `.mp4` movies (25.33 GB) + removed `pakchunk0/1optional` `.uptnl` (12.73 GB). DJ Station music (`djs_music` 1.35 GB) and gallery audio (`gallery_audio` 0.09 GB) blanked in place in `pakchunk1`, off by default. Textures already top out at 1024 px, so they are left alone. Requires `-fileopenlog` |
-| Tekken 7 | 389730 | UE4 Pak v3 + USM | 86.94 GB | 17.61 GB | 69.33 GB (-79.7%) | **PASS** | Stubbed Story/Gallery/UI `.usm` (26.0 GB), gallery art (7.8 GB) and base files replaced by `_P` paks (7.7 GB) punched, lossless LZX on the paks, which ship uncompressed (~21.7 GB), 2,731 character/stage textures limited to 1024 px (4.3 GB). All 147,402 installed files verified; undo byte-identical on a copy. Known issues: a UE4 crash report is written on exit (cause and original behaviour unknown); two hangs in DXGI present/fullscreen calls, one right after losing focus, so borderless window is suggested. `music_smaller` (on by default) rounds the 185 PCM songs with noise shaped under the music so LZX halves them (1.9 GB). `music_off` (off by default) silences 320 songs. The bank listing the songs (`akbankbgm.bnk`) is encrypted, so formats cannot change. `_test_shots/tekken7_v2/`, `tekken7_v3/` |
-| Fatal Fury: City of the Wolves | 2492040 | UE5 IoStore v8 + Pak v11 (AES, signed) | 43.74 GB | 20.49 GB | 23.25 GB (-53.2%) | **PASS** | 2,343 `.mp4` movies punched (16.1 GB), `pakchunk*optional` containers (largest texture size, `.uptnl`) moved out (5.7 GB), all-zero container padding freed (1.5 GB). Removed command-list previews show the game's logo. Backups are dropped after a game update. Undo tested byte-identical on a copy. Left alone: second voice language, gallery art (blocks are signed, so reading a blanked one may crash). `_test_shots/cotw_v2/` |
-| Tekken 8 | 1778820 | UE5 IoStore + USM | 141.04 GB | 60.53 GB | 80.51 GB (-57.1%) | Partial | Story/episode/gallery `.usm` 43.60 GB (kept `Mov_UI_SU_OPmovie.usm`); all-zero gaps in `.ucas` 11.73 GB; base data overridden by `_P` containers 4.83 GB; 16,001 textures capped at 1024 px ~20.3 GB (`textures_1024`, off by default, needs `oo2core_9_win64.dll`). `textures_512` would free ~8.8 GB more. Backups can be on another drive by making `_fg_slim_backup` a junction. No kernel anti-cheat. |
-| SoulCalibur VI | 544750 | UE4 Pak v4 (AES) | 19.98 GB | 9.26 GB | 10.72 GB (-53.7%) | **PASS** | Removed `pakchunk1` story cut-ins, loose movies, story/demo voices (game's own empty `.acb`), classic music and museum gallery pictures (pages show blank); textures capped at 1024 px color / 512 px detail, inline mips included. All ~111k entries verified on a copy, undo byte-identical. `_test_shots/sc6_v2/compare.png`. |
-| Samurai Shodown | 1342260 | UE4 Pak v7 (AES) | 42.69 GB | 11.02 GB | 31.67 GB (-74.2%) | **PASS** | 68 story movies replaced by a short black clip (narration and subtitles still play; opening and SNK logo kept), `.pdb` files removed, archives (shipped uncompressed) rewritten with lossless zlib and identical files stored once, fighters capped at 2048 px color / 1024 px detail, everything else 1024 / 512. Installed archives verified against the backup, 0 bad; undo byte-identical on a copy. `_test_shots/samsho_v2/compare.png`. |
+| Street Fighter V | 310950 | UE4.8 Pak v3 (AES) | 48.98 GB | 13.08 GB | 35.90 GB (-73.3%) | **PASS** | Removes story, gallery, shop previews, movies, music and the unused DirectX 10 shaders. Fighter and stage textures go down to 512 px. Every costume and stage stays by default. Removing alternate costumes or the other stages is by hand only, and only suits online play through Polarity or Ember |
+| Guilty Gear -Strive- | 1384160 | UE4.25 Pak v9 | 32.81 GB | ~10.14 GB | ~22.7 GB | **PASS** | Removes story, arcade voices, movies, Digital Figure mode and music. Fighter and stage textures drop their largest size |
+| Granblue Fantasy Versus: Rising | 2157560 | UE4.27 Pak v11 | 25.26 GB | 8.95 GB | 16.31 GB (-64.6%) | **PASS** | Needs the `-fileopenlog` launch option. Size is without music and Japanese voices. The online lobby shares the `AvatarBattle` folder, so removing Grand Bruise only takes its party game stages (0.25 GB). `lobbies` removes the rest (0.91 GB), by hand only: opening a lobby then crashes the game. Announcers always stay. Menu pictures drawn as stretchable frames keep full size, because shrinking them distorts menu bars |
+| Ultra Street Fighter IV | 45760 | MT Framework | 16.40 GB | 3.71 GB | 12.69 GB | **PASS** | Movies and their soundtracks (3.58 GB), 11 unused menu languages (1.35 GB), music, half-size fighter and costume textures (1.9 GB) and lossless Windows LZX packing. Optional: English or Japanese voices (0.08 GB) |
+| Persona 4 Arena Ultimax | 1602010 | ArcSys / WMV | 23.05 GB | 9.93 GB | 13.12 GB | **PASS** | Movies (3.88 GB), story voices (3.49 GB), story and gallery art (1.66 GB) and lossless Windows LZX packing. Optional: English or Japanese battle voices (1.81 GB for both). Files must never be deleted, only replaced: the game stops with "NotFindFile" |
+| Melty Blood: Type Lumina | 1372280 | French-Bread | 22.17 GB | 5.06 GB | 17.11 GB | **PASS** | Story art and data (5.38 GB), languages other than English (3.17 GB), story and gallery voices (2.38 GB), gallery art (1.90 GB), movies (0.29 GB) and lossless Windows LZX packing (3.99 GB). No music option: the songs are encrypted, and the game freezes on blank ones |
+| Under Night In-Birth II Sys:Celes | 2076010 | French-Bread | 16.47 GB | 2.50 GB | 13.97 GB | **PASS** | Gallery art (3.17 GB), story portraits (2.87 GB), story voices (2.52 GB), languages other than English (0.72 GB), opening movie (0.20 GB) and lossless Windows LZX packing (4.49 GB) |
+| Street Fighter 6 | 1364780 | RE Engine | 98.30 GB | 54.1 GB | 44.2 GB | **PASS** | Changed in place inside `re_chunk_000.pak`: videos (11.40 GB), jukebox music, World Tour music and old end cards (2.7 GB), World Tour character and avatar textures (12.10 GB), half-size stage and fighter textures (17.92 GB). Other World Tour and commentary sound banks are left alone, because they appear to hold sounds that fights need. A safety copy takes about 55 GB |
+| BlazBlue: Cross Tag Battle | 702890 | ArcSys XOR FPAC | 25.98 GB | 10.40 GB | 15.58 GB (-60.0%) | **PASS** | Battle voices stored as MS-ADPCM like the game's own music (needs numpy), story voices, story and gallery art, opening movie and lossless Windows LZX packing (3.9 GB). Optional: Japanese or English voices, about 0.8 GB each. Files must never be deleted, only replaced: the game stops with "NotFindFile". Chapter titles and gallery buttons are kept |
+| BlazBlue Centralfiction | 586140 | ArcSys FPAC / WMV | 17.61 GB | 3.64 GB | 13.97 GB (-79.3%) | **PASS** | Story (5.71 GB), arcade story (3.69 GB), movies (2.12 GB), gallery (1.94 GB), interviews and ending music (0.28 GB), Digital Extras (0.23 GB). Files must never be deleted, only replaced: the game stops with "NotFindFile". Scripts and text stay. LZX packing isn't offered, because the files are already compressed |
+| The King of Fighters XV | 1498570 | UE4.26 Pak v11 (AES) | 49.57 GB | 10.07 GB | 39.50 GB | **PASS** | Needs the `-fileopenlog` launch option. Movies (25.33 GB) and the optional largest texture size (12.73 GB). DJ Station music (1.35 GB) and gallery recordings (0.09 GB) are off by default. The other textures are at most 1024 px already, so they are left alone |
+| Tekken 7 | 389730 | UE4 Pak v3 + USM | 86.94 GB | 17.61 GB | 69.33 GB (-79.7%) | **PASS** | Story, gallery and opening movies (26.0 GB), gallery art (7.8 GB), old files replaced by patches (7.7 GB), lossless Windows LZX packing (~21.7 GB) and textures limited to 1024 px (4.3 GB). `music_smaller` (on by default) stores the songs so they pack to about half (1.9 GB); `music_off` silences them. The song list (`akbankbgm.bnk`) is encrypted, so songs can't change format. Known issues: the game can write a crash report on exit, and can hang in fullscreen, for example after losing focus. Borderless window is suggested |
+| Fatal Fury: City of the Wolves | 2492040 | UE5 IoStore v8 + Pak v11 (AES, signed) | 43.74 GB | 20.49 GB | 23.25 GB (-53.2%) | **PASS** | Movies (16.1 GB), the optional largest texture size (5.7 GB) and empty space in the archives (1.5 GB). Removed move list clips show the game's logo. The archives are signed, so music, gallery art and the second voice language can't be changed safely |
+| Tekken 8 | 1778820 | UE5 IoStore + USM | 141.04 GB | 57.54 GB | 83.50 GB (-59.2%) | **PASS** | Story, episode and gallery movies (43.60 GB), empty space in the archives (11.73 GB), old data replaced by patches (4.83 GB) and textures limited to 1024 px (~20.3 GB). Optional: music (3.0 GB; `music_off`) and textures limited to 512 px (~8.8 GB more). `Mov_UI_SU_OPmovie.usm` must stay. No kernel anti-cheat |
+| SoulCalibur VI | 544750 | UE4 Pak v4 (AES) | 19.98 GB | 9.26 GB | 10.72 GB (-53.7%) | **PASS** | Story cut-ins, movies, story and demo voices, classic music and museum pictures (their pages show blank). Textures are limited to 1024 px for color and 512 px for detail |
+| Samurai Shodown | 1342260 | UE4 Pak v7 (AES) | 42.69 GB | 11.02 GB | 31.67 GB (-74.2%) | **PASS** | Story movies become a short black clip, with narration and subtitles still playing; the opening and the SNK logo stay. Leftover `.pdb` files go, and the archives, which ship uncompressed, are packed without loss. Textures are limited to 2048 px for fighters and 1024 px for everything else |
 
-## Test coverage
+## Textures packed with Oodle
 
-"Without music" is the latest build with "Remove music" applied. Online has not been tested on that build for any game.
+Tekken 8 and Granblue Fantasy Versus: Rising pack their files with Oodle, which can't be included. FG-Slim reads them with its own `tools/unkraken.dll` and packs changed files with Zlib, which Unreal Engine has built in. Nothing has to be added by hand. Zlib files are about 5 to 8% larger than Oodle's.
 
-| Game | Offline | Online | Without music | Open checks |
-|---|---|---|---|---|
-| Street Fighter V | - | - | - | First launch, full stock install |
-| Guilty Gear -Strive- | Played | - | Played offline | Online, full stock install |
-| Granblue Fantasy Versus: Rising | - | Match | Title screen | Fight without music |
-| Ultra Street Fighter IV | Played | - | Played offline | Online |
-| Persona 4 Arena Ultimax | Played | - | Menus | Online, fight without music |
-| Melty Blood: Type Lumina | Demo fight | - | Not available | Online |
-| Under Night In-Birth II | Played | - | Menus, arcade intro | Online, fight without music |
-| Street Fighter 6 | Training | Match | Training, battle sounds present | Online since the battle sounds were restored |
-| BlazBlue: Cross Tag Battle | Training, voices, story prologue | - | Lobby | Online, story fights, unlocked gallery pictures, fight without music |
-| BlazBlue Centralfiction | Training, arcade fight, story, gallery | - | Training | Online, arcade endings, stubbed movies |
-| The King of Fighters XV | Match (2 rounds), Training | - | Training | Online, sound |
-| Tekken 7 | Practice, match, 60 FPS | - | Practice, 60 FPS | Online, title screen left idle, `music_smaller` by ear |
-| Fatal Fury: City of the Wolves | Training (2 stages), command list | - | Not available | Online |
-| Tekken 8 | Practice; texture sample on one character and stage | - | - | Match with the full 1024 px trim, online |
-| SoulCalibur VI | Versus match, story prologue, Museum | - | Arcade fight | Online, rest of story, Libra of Soul, creation, DLC |
-| Samurai Shodown | Training (2 stages, 4 fighters), story start | - | Practice fight | Online, rest of story, DLC fighters |
+The source is in `unkraken/`, and `tools/build_release.py` builds the DLL from it. Tested in both games: **PASS**.
+
+## Safety copies
+
+Safety copies go in `_fg_slim_backup` inside the game's folder, or in the folder chosen in Settings, which can be on another drive. Without one, restoring means letting Steam download the missing files again.
 
 ## Game updates
 
-`core/history.py` records Steam's build number, the chosen options and the state of every backed-up file in `%LOCALAPPDATA%\FG-Slim\trim_<game>.json`. After a Steam update the app shows "Updated since last trim" with **Slim again**. Backups of files the update replaced are deleted when slimming again and skipped by Undo; the rest stay usable. Games trimmed earlier are watched from the first scan, if they still have a backup. Tests: `python -m unittest discover tests`. Not yet tested with a real Steam update on a trimmed game.
+FG-Slim records Steam's build number, the chosen options and the state of every backed-up file in `%LOCALAPPDATA%\FG-Slim\trim_<game>.json` (`core/history.py`). After a Steam update, the game is listed as updated, with **Trim again**. Parts of a safety copy that the update replaced are deleted when trimming again and skipped when restoring; the rest stays usable.
 
-## Music sizes
+## Processor use
 
-Measured Dec 23, 2026 on the installed copies (read only, nothing changed). "By name" = the files are named or listed as music. "By length" = the clips only have numbers, so stereo or surround clips of 45 s or more were counted; some may be long ambience or story audio, so check before silencing.
+Trimming runs below normal priority on at most half of the processor's threads. Windows file packing spreads one large file over every core, so files are packed one at a time, with a short rest after each one of 4 MB and up (`core/gentle.py`, `core/compact.py`).
 
-Every game but two has an optional "Remove music" (`music_off`, `tier_5` in Guilty Gear), off by default. Songs become silent instead of missing (`core/silence.py`): same length, format and loop points, in a form that packs to almost nothing. Tested on copies: only the songs change and undo gives back identical files.
+## App and script updates
 
-| Game | Music before | How | Where / notes | "Remove music" (Dec 23) |
-|---|---:|---|---|---|
-| Tekken 7 | ~2.4 GB (was ~4.34) | bank | 320 loose `.wem` in `pakchunk0` and `_P` that no readable bank mentions; options: `music_smaller`, `music_off` | 2.28 GB freed (17.61 -> 15.33 GB) |
-| City of the Wolves | ~4.1-4.6 GB | length | 525 clips inside `WwiseAsset_Chunk*.ubulk` in the encrypted, signed IoStore containers (3.0 GB file in `pakchunk1`, rest mostly `pakchunk4`) | **Not possible safely**: the containers are signed, so a changed block would fail the check |
-| The King of Fighters XV | ~2.45 GB | length | `orange_launch.pck` 1.54 GB in `pakchunk0`, the rest in the DLC packs; DJ Station (1.46 GB, separate option) not counted | 1.76 GB freed (10.07 -> 8.30 GB); the rest of the packs is voices and effects |
-| Granblue Fantasy Versus: Rising | 1.44 GB | name | `Content/Audio/BGM` 1.40 GB, minigames 0.03 GB | 1.39 GB freed (10.30 -> 8.92 GB). One story song (ADPCM) stays |
-| BlazBlue: Cross Tag Battle | 1.36 GB | name | 230 numbered banks (`405_nichijo_f`...), lobby music included | 1.35 GB freed (10.40 -> 9.05 GB) |
-| Samurai Shodown | 1.26 GB | name | Clips used by the `bgm*.bnk` banks; 0.41 GB more long clips belong to no bank found | 1.39 GB freed (11.02 -> 9.63 GB) |
-| Persona 4 Arena Ultimax | 1.01 GB | name | 223 numbered `.xwb` banks | 1.00 GB freed (9.93 -> 8.93 GB) |
-| Guilty Gear -Strive- | 0.99 GB | name | `Content/Audio/BGM`; option exists (`tier_5`) | 0.97 GB freed (10.17 -> 9.20 GB). `tier_5` now silences the songs instead of leaving the files out |
-| Ultra Street Fighter IV | 0.95 GB | name | 133 `BGM_*.csb` | 0.95 GB freed (7.95 -> 7.00 GB) |
-| SoulCalibur VI | 0.72 GB | name | `Sound/_resource/BGM` 0.68 GB, cutscene music 0.04 GB | 0.68 GB freed (9.26 -> 8.58 GB) |
-| Street Fighter 6 | up to ~0.8 GB | length | Main archive and DLC; jukebox and World Tour music (2.27 GB) is a separate option and not counted | 0.97 GB freed (54.03 -> 53.06 GB). DLC archives not touched |
-| BlazBlue Centralfiction | 0.45 GB | name | `data/Sound/BGM` | 0.45 GB freed (3.64 -> 3.19 GB) |
-| Melty Blood: Type Lumina | 0.18 GB | name | `Bgm/*.ogg` in `data007.bin` | **Not possible yet**: the songs are encrypted, and with blank ones the game freezes when a song starts. |
-| Under Night In-Birth II | 0.17 GB | name | 51 loose Ogg files in `d/` | 0.17 GB freed (2.50 -> 2.33 GB) |
-| Street Fighter V | ~0 | name | Already removed here by `SFV-Slim` tier 7; about 4.5 GB on a stock install (`SFV-Slim` README). Option exists (`music_off`) | Removed earlier |
-| Tekken 8 | not measured | - | Not installed | - |
+FG-Slim looks for updates when it opens, unless that is turned off in Settings (`core/updates.py`, `gui-rs/src/update.rs`). Copies built from source are not updated this way.
+
+- **Game scripts** install in the background into `%LOCALAPPDATA%\FG-Slim\scripts` and are used the next time the app opens. The scripts that came with the app stay as a fallback: a set that fails to start is marked and not used again.
+- **The app** asks first. After **Update now** it downloads, replaces its own files and restarts. If a step fails, the old version is put back. Files added to `tools` are kept.
+- Every release has an `update.json` signed with an Ed25519 key. Unsigned lists and downloads that don't match the list are refused.
+
+To set up once: `python tools/make_update_key.py`. For each release: raise the version, run `python tools/build_release.py` (or `--scripts-only`), and upload the files it lists. The app can only see releases of a public repository.

@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import concurrent.futures
 import os
+import re
 import shutil
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
+from typing import Dict, Iterable, List, Set, Tuple
 
-from fg_slim.core import silence, sparse
+from fg_slim.core import gentle, silence, sparse, steps
 from fg_slim.core.base import GameModule, PakBakMixin, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_mp4_bytes
-from fg_slim.core.pak_io import OodleCodec, PakEntryMeta, PakReader, PakWriter, find_oodle_dll, is_rewritten_entry
+from fg_slim.core.pak_io import OodleCodec, PakEntryMeta, PakReader, PakWriter, is_rewritten_entry
 from fg_slim.core.steam import require_space_for
 from fg_slim.core.texture_ops import (
     find_texconv,
@@ -32,6 +33,14 @@ FIGURE_PREFIXES = (
     "red/content/map/digitalfigure/",
     "red/content/digitalfigure/",
 )
+# Only the party game's own stages. The rest of AvatarBattle holds the online lobby (Lobby_PL, its
+# scenery, avatar animations and sounds), which crashes the game when missing. That is the separate
+# "lobbies" option, never picked by default.
+GRAND_BRUISE_PREFIXES = (
+    "red/content/avatarbattle/maps/battle/",
+    "red/content/avatarbattle/maps/avatarstage/ab_shooting_",
+)
+LOBBY_PREFIX = "red/content/avatarbattle/"
 OPTIONAL_UI_PREFIXES = (
     "red/content/ui/cmnui_tex/lri_note/",
     "red/content/ui/cmnui_tex/commandlist_description/",
@@ -40,12 +49,76 @@ OPTIONAL_UI_PREFIXES = (
     "red/content/ui_gf1/cmnui_tex/gallery/",
 )
 
+# The announcers. Many lines exist in one language only, and the game plays them in both.
+NARRATION_PREFIX = "red/content/audio/narration/"
+_LINK = re.compile(rb"/Game/[\x20-\x7e]+")
+# Menu files with these draw a picture as a stretchable frame, or cut pieces out of it.
+_FRAME_MARKS = (b"ESlateBrushDrawType::Box", b"ESlateBrushDrawType::Border", b"PaperSprite")
+
 # These have to unpack textures first.
-NEEDS_OODLE = {"music_off", "ui_optional", "resize_ui", "resize_ui_bc1", "mipdrop_stages", "mipdrop_chara"}
+NEEDS_UNPACKING = {"music_off", "ui_optional", "resize_ui", "resize_ui_bc1", "mipdrop_stages", "mipdrop_chara"}
 
 
 def _is_safe_omit(path_lower: str) -> bool:
-    return not ("mpc_" in path_lower or "parametercollection" in path_lower)
+    # A lobby effect borrows the are_ptc02 files from a story boss.
+    return not ("mpc_" in path_lower or "parametercollection" in path_lower or "/are_ptc02/" in path_lower)
+
+
+def _voice_language(pl: str) -> str:
+    """The language a removable voice file belongs to, or ""."""
+    if ("/voice/" in pl or "/audio/" in pl) and not pl.startswith(NARRATION_PREFIX):
+        for lang in ("eng", "jpn"):
+            if f"/{lang}/" in pl or f"_{lang}." in pl:
+                return lang
+    return ""
+
+
+def _links(uasset: bytes) -> Set[str]:
+    """The files another one uses, as lowercase paths without an extension."""
+    return {"red/content/" + x[6:].decode("ascii").lower() for x in _LINK.findall(uasset)}
+
+
+def _shared_voices(reader: PakReader, lang: str) -> Set[str]:
+    """Voices in `lang` that the other language needs too: lines without a counterpart, and lines
+    its files point to. Lowercase paths without an extension."""
+    other = "eng" if lang == "jpn" else "jpn"
+    ours: Dict[str, PakEntryMeta] = {}
+    theirs: Dict[str, PakEntryMeta] = {}
+    for m in reader.iter_entries():
+        pl = m.path.lower()
+        if pl.endswith(".uasset") and (found := _voice_language(pl)):
+            (ours if found == lang else theirs)[pl[:-7]] = m
+
+    def links(metas: Iterable[PakEntryMeta]) -> Set[str]:
+        out: Set[str] = set()
+        for m in sorted(metas, key=lambda m: m.offset):
+            out |= _links(reader.read_entry_data(m))
+        return out & ours.keys()
+
+    def twin(base: str) -> str:
+        return re.sub(f"_{lang}$", f"_{other}", base.replace(f"/{lang}/", f"/{other}/"))
+
+    keep: Set[str] = set()
+    new = {b for b in ours if twin(b) not in theirs} | links(theirs.values())
+    while new:
+        keep |= new
+        new = links(ours[b] for b in new) - keep
+    return keep
+
+
+def _framed_pictures(reader: PakReader) -> Set[str]:
+    """Menu pictures whose size in pixels sets how they are drawn, so they can't be shrunk."""
+    out: Set[str] = set()
+    metas = [
+        m for m in reader.iter_entries()
+        if m.path.lower().endswith(".uasset") and m.uncomp_size < 4_000_000
+        and m.path.lower().startswith(("red/content/ui/", "red/content/ui_gf1/", LOBBY_PREFIX))
+    ]
+    for m in sorted(metas, key=lambda m: m.offset):
+        data = reader.read_entry_data(m)
+        if any(mark in data for mark in _FRAME_MARKS):
+            out |= _links(data)
+    return out
 
 
 def _is_song(m: PakEntryMeta) -> bool:
@@ -102,17 +175,17 @@ def _classify(path: str, selected: Set[str]) -> str:
 
     if "story" in selected and pl.startswith(STORY_PREFIXES):
         return "omit" if _is_safe_omit(pl) else "keep"
-    if "grand_bruise" in selected and pl.startswith("red/content/avatarbattle/"):
+    if "grand_bruise" in selected and pl.startswith(GRAND_BRUISE_PREFIXES):
+        return "omit" if _is_safe_omit(pl) else "keep"
+    if "lobbies" in selected and pl.startswith(LOBBY_PREFIX) and not pl.startswith(GRAND_BRUISE_PREFIXES):
         return "omit" if _is_safe_omit(pl) else "keep"
     if "figure" in selected and pl.startswith(FIGURE_PREFIXES):
         return "omit" if _is_safe_omit(pl) else "keep"
     if "partner_navi" in selected and pl.startswith("red/content/audio/praisenavi/"):
         return "omit"
 
-    for lang in ("eng", "jpn"):
-        if f"voice_{lang}" in selected:
-            if ("/voice/" in pl or "/audio/" in pl) and (f"/{lang}/" in pl or f"_{lang}." in pl):
-                return "omit"
+    if (lang := _voice_language(pl)) and f"voice_{lang}" in selected:
+        return "omit"
 
     if "ui_optional" in selected and pl.startswith(OPTIONAL_UI_PREFIXES):
         if pl.endswith((".uasset", ".uexp", ".ubulk")):
@@ -146,8 +219,7 @@ class GBVSRModule(PakBakMixin, GameModule):
         return game_dir / "RED" / "Content" / "Paks" / "pakchunk0-WindowsNoEditor.pak"
 
     def scan_inputs(self, game_dir: Path) -> List[Path]:
-        dll = find_oodle_dll()
-        return [self._pak_path(game_dir), *([Path(dll)] if dll else [])]
+        return [self._pak_path(game_dir)]
 
     def scan(self, game_dir: Path) -> ScanResult:
         pak = self._pak_path(game_dir)
@@ -162,6 +234,7 @@ class GBVSRModule(PakBakMixin, GameModule):
         sizes: Dict[str, int] = defaultdict(int)
         counts: Dict[str, int] = defaultdict(int)
 
+        voices: Dict[str, Dict[str, int]] = {"eng": defaultdict(int), "jpn": defaultdict(int)}
         with PakReader(pak) as r:
             applied = _applied_quality_options(r)
             for m in r.iter_entries():
@@ -173,8 +246,10 @@ class GBVSRModule(PakBakMixin, GameModule):
                         sizes["movies_story"] += m.comp_size; counts["movies_story"] += 1
                 elif pl.startswith(STORY_PREFIXES) and _is_safe_omit(pl):
                     sizes["story"] += m.comp_size; counts["story"] += 1
-                elif pl.startswith("red/content/avatarbattle/") and _is_safe_omit(pl):
+                elif pl.startswith(GRAND_BRUISE_PREFIXES) and _is_safe_omit(pl):
                     sizes["grand_bruise"] += m.comp_size; counts["grand_bruise"] += 1
+                elif pl.startswith(LOBBY_PREFIX) and _is_safe_omit(pl):
+                    sizes["lobbies"] += m.comp_size; counts["lobbies"] += 1
                 elif pl.startswith(FIGURE_PREFIXES) and _is_safe_omit(pl):
                     sizes["figure"] += m.comp_size; counts["figure"] += 1
                 elif pl.startswith("red/content/audio/praisenavi/"):
@@ -192,11 +267,14 @@ class GBVSRModule(PakBakMixin, GameModule):
                 if _is_song(m):
                     sizes["music_off"] += int(m.comp_size * 0.97); counts["music_off"] += 1
 
-                if "/voice/" in pl or "/audio/" in pl:
-                    if "/eng/" in pl or "_eng." in pl:
-                        sizes["voice_eng"] += m.comp_size; counts["voice_eng"] += 1
-                    elif "/jpn/" in pl or "_jpn." in pl:
-                        sizes["voice_jpn"] += m.comp_size; counts["voice_jpn"] += 1
+                if lang := _voice_language(pl):
+                    voices[lang][pl.rsplit(".", 1)[0]] += m.comp_size
+
+        # What stays because both languages need it is a few MB; don't offer just that.
+        # With one language gone, the other is the only one left and isn't offered either.
+        if all(sum(files.values()) > 20_000_000 for files in voices.values()):
+            for lang, files in voices.items():
+                sizes[f"voice_{lang}"], counts[f"voice_{lang}"] = sum(files.values()), len(files)
 
         for cat in applied:
             sizes[cat] = counts[cat] = 0
@@ -205,7 +283,8 @@ class GBVSRModule(PakBakMixin, GameModule):
             SlimOption("story", "Remove Story / RPG Mode", "Adv, Map/RPG, BossChara, MobChara, SingleMode (keeps MPC_*)", True, sizes["story"], counts["story"]),
             SlimOption("movies_cmd", "Stub Command List Movies", "Replace CMD_Steam .mp4 previews with 2 KB black stub", True, sizes["movies_cmd"], counts["movies_cmd"]),
             SlimOption("movies_story", "Stub Story & Opening Movies", "Replace ADV_Steam & Opening .mp4 with 2 KB black stub", True, sizes["movies_story"], counts["movies_story"]),
-            SlimOption("grand_bruise", "Remove Grand Bruise Legends", "AvatarBattle maps & assets (keeps MPC_*)", True, sizes["grand_bruise"], counts["grand_bruise"]),
+            SlimOption("grand_bruise", "Remove Grand Bruise Legends", "Party game stages (keeps the online lobby, which shares the AvatarBattle folder)", True, sizes["grand_bruise"], counts["grand_bruise"]),
+            SlimOption("lobbies", "Remove Online Lobbies", "The rest of AvatarBattle. Only for ranked and casual players: opening a lobby or Grand Bruise crashes the game", False, sizes["lobbies"], counts["lobbies"]),
             SlimOption("figure", "Remove Digital Figure Studio", "DigitalFigure maps & assets", True, sizes["figure"], counts["figure"]),
             SlimOption("ui_optional", "Stub Optional UI Art", "Lyria's Journal, Help, Glossary, Gallery, CmdList screenshots", True, sizes["ui_optional"], counts["ui_optional"]),
             SlimOption("resize_ui", "Resize 4K UI Textures (50% BC7)", "Downscale large inline BC7 UI textures by 50%", True, sizes["resize_ui"], counts["resize_ui"]),
@@ -213,14 +292,14 @@ class GBVSRModule(PakBakMixin, GameModule):
             SlimOption("mipdrop_stages", "Drop Top Mip on Battle Stages", "Halve .ubulk resolution on Map/Battle (no re-encode)", True, sizes["mipdrop_stages"], counts["mipdrop_stages"]),
             SlimOption("mipdrop_chara", "Drop Top Mip on Fighters", "Halve .ubulk resolution on Chara (ultra-slim)", False, sizes["mipdrop_chara"], counts["mipdrop_chara"]),
             SlimOption("partner_navi", "Remove Partner Commentary", "Audio/PraiseNavi", False, sizes["partner_navi"], counts["partner_navi"]),
-            SlimOption("voice_eng", "Remove English Voices", "Drop ENG voice & narration files", False, sizes["voice_eng"], counts["voice_eng"], aggressive=False),
-            SlimOption("voice_jpn", "Remove Japanese Voices", "Drop JPN voice & narration files", False, sizes["voice_jpn"], counts["voice_jpn"]),
+            SlimOption("voice_eng", "Remove English Voices", "Drop ENG voices; the announcers stay", False, sizes["voice_eng"], counts["voice_eng"], aggressive=False),
+            SlimOption("voice_jpn", "Remove Japanese Voices", "Drop JPN voices; the announcers stay", False, sizes["voice_jpn"], counts["voice_jpn"]),
             SlimOption("music_off", "Remove Music", "Every song in Audio/BGM plays as silence", False, sizes["music_off"], counts["music_off"]),
         ]
-        usable = find_oodle_dll() is not None
+        usable = OodleCodec().available
         return ScanResult(
             pak.stat().st_size,
-            [o for o in options if o.size_bytes > 0 and (usable or o.id not in NEEDS_OODLE)],
+            [o for o in options if o.size_bytes > 0 and (usable or o.id not in NEEDS_UNPACKING)],
         )
 
     def apply(
@@ -239,13 +318,26 @@ class GBVSRModule(PakBakMixin, GameModule):
         dummy_mp4 = get_dummy_mp4_bytes() if ("movies_cmd" in selected_ids or "movies_story" in selected_ids) else b""
         bc1_opaque = "resize_ui_bc1" in selected_ids
 
+        steps.begin(selected_ids, progress_cb)  # one new archive with every change in it
         with PakReader(pak, oodle=oodle) as reader:
             groups: Dict[str, Dict[str, PakEntryMeta]] = defaultdict(dict)
             group_act: Dict[str, str] = {}
             passthrough: List[Tuple[str, PakEntryMeta, str]] = []
 
+            keep: Set[str] = set()
+            langs = [x for x in ("eng", "jpn") if f"voice_{x}" in selected_ids]
+            if len(langs) == 1:
+                keep |= _shared_voices(reader, langs[0])
+            framed = _framed_pictures(reader) if selected_ids & {"resize_ui", "resize_ui_bc1"} else set()
+
             for m in reader.iter_entries():
                 act = _classify(m.path, selected_ids)
+                base = m.path.lower().rsplit(".", 1)[0]
+                if (act == "omit" and base in keep and _voice_language(m.path.lower())
+                        and _classify(m.path, selected_ids - {"voice_eng", "voice_jpn"}) != "omit"):
+                    act = "keep"
+                elif act == "resize_ui" and base in framed:
+                    act = "keep"
                 if act == "keep" and "music_off" in selected_ids and _is_song(m):
                     act = "silence"
                 if act == "omit":
@@ -270,11 +362,13 @@ class GBVSRModule(PakBakMixin, GameModule):
                 else:
                     writer.write_raw_entry(path, reader.read_raw_entry_slice(m), m)
                 done += 1
-                if progress_cb and (done & 0x3FFF) == 0:
-                    progress_cb(done, total, "Copying passthrough entries...")
+                if progress_cb and (done & 0x3FF) == 0:
+                    progress_cb(done, total, path.rsplit("/", 1)[-1])
 
             for base, parts in groups.items():
                 act = group_act[base]
+                if progress_cb and (done & 0x3F) == 0:
+                    progress_cb(done, total, base.rsplit("/", 1)[-1])
                 if ".uasset" not in parts or ".uexp" not in parts:
                     for m in parts.values():
                         writer.write_raw_entry(m.path, reader.read_raw_entry_slice(m), m)
@@ -329,7 +423,8 @@ class GBVSRModule(PakBakMixin, GameModule):
                     resize_queue.append((base, parts, ua, ux))
 
             if resize_queue and texconv:
-                with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                steps.begin(selected_ids & {"resize_ui", "resize_ui_bc1"}, progress_cb)
+                with concurrent.futures.ThreadPoolExecutor(gentle.workers()) as pool:
                     futs = {
                         pool.submit(resize_ui_texture, ua, ux, 0.5, 1024, bc1_opaque, texconv): parts
                         for _, parts, ua, ux in resize_queue
@@ -348,8 +443,8 @@ class GBVSRModule(PakBakMixin, GameModule):
                             writer.write_new_entry(parts[".uasset"].path, nu, compress=True)
                             writer.write_new_entry(parts[".uexp"].path, nx, compress=True)
                         done += 1
-                        if progress_cb and (done & 0x1FF) == 0:
-                            progress_cb(done, total, "Resizing UI textures...")
+                        if progress_cb and (done & 0xF) == 0:
+                            progress_cb(done, total, parts[".uasset"].path.rsplit("/", 1)[-1])
 
             writer.finalize()
 

@@ -9,12 +9,13 @@ from __future__ import annotations
 import bisect
 import os
 import struct
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
-from fg_slim.core import sparse
+from fg_slim.core import gentle, sparse
 from fg_slim.core.iostore import Container
 from fg_slim.core.pak_io import OodleCodec
 
@@ -25,7 +26,7 @@ _BULK = 2
 
 
 def available() -> bool:
-    """Whether the library needed to repack textures is on this PC."""
+    """Whether packed textures can be read on this PC."""
     return OodleCodec().available
 
 
@@ -138,6 +139,8 @@ def read_chunk(c: Container, i: int, raw: bytes, base: int, oodle: OodleCodec) -
             out += part[:size]
         elif c.methods[method] == "Oodle":
             out += oodle.decompress(bytes(part), size)
+        elif c.methods[method] == "Zlib":
+            out += zlib.decompress(part)
         else:
             raise ValueError(f"Unknown compression in {c.utoc.name}")
     return bytes(out[: c.chunks[i][1]])
@@ -168,8 +171,7 @@ def shrink(c: Container, jobs: List[_Job], drop: int, min_dim: int,
     """
     oodle = OodleCodec()
     if not oodle.available:
-        raise RuntimeError("oo2core_9_win64.dll was not found, so textures can't be repacked.")
-    packer = c.methods.index("Oodle")
+        raise RuntimeError("tools/unkraken.dll is missing, so textures can't be repacked.")
     owners: Dict[int, int] = {}
     for i in range(c.count):
         for b in c.chunk_blocks(i):
@@ -203,7 +205,7 @@ def shrink(c: Container, jobs: List[_Job], drop: int, min_dim: int,
         return job.chunk, span, freed
 
     plan = []
-    with ThreadPoolExecutor(max(1, min(8, (os.cpu_count() or 2) - 2))) as pool:
+    with ThreadPoolExecutor(gentle.workers(8)) as pool:
         for n, found in enumerate(pool.map(look, jobs)):
             if progress and n % 200 == 0:
                 progress(n, len(jobs), "Looking at textures")
@@ -213,7 +215,7 @@ def shrink(c: Container, jobs: List[_Job], drop: int, min_dim: int,
         return 0, 0
     plan.sort(key=lambda x: x[1])
 
-    entries: Dict[int, List[Tuple[int, int, int, int]]] = {}
+    entries: Dict[int, List[Tuple[int, int, int, bool]]] = {}
     lengths: Dict[int, int] = {}
 
     def make(n: int, raw: bytes):
@@ -221,7 +223,7 @@ def shrink(c: Container, jobs: List[_Job], drop: int, min_dim: int,
         new = drop_mips(read_chunk(c, i, raw, base, oodle), drop, min_dim)
         assert new is not None
         # A small header has to fit where the old one was, so pack harder if it doesn't.
-        for level in (5, 9):
+        for level in (6, 9):
             out, table = pack(new[0], base, level)
             if len(out) <= end - base:
                 entries[i], lengths[i] = table, len(new[0])
@@ -232,10 +234,10 @@ def shrink(c: Container, jobs: List[_Job], drop: int, min_dim: int,
         out, table = bytearray(), []
         for at in range(0, len(data), c.block_size):
             part = data[at : at + c.block_size]
-            packed, method = oodle.compress(part, level=level), packer
+            packed, method = oodle.compress(part, level=level), True
             if len(packed) >= len(part):
-                packed, method = part, 0
-            elif oodle.decompress(packed, len(part)) != part:
+                packed, method = part, False
+            elif zlib.decompress(packed) != part:
                 raise RuntimeError("Repacking a texture went wrong; nothing was changed in it.")
             table.append((base + len(out), len(packed), len(part), method))
             out += packed + bytes(-len(packed) % 16)
@@ -251,6 +253,8 @@ def shrink(c: Container, jobs: List[_Job], drop: int, min_dim: int,
 
     table = bytearray(c.utoc.read_bytes())
     bulk: List[sparse.Range] = []
+    known = c.methods
+    packer = known.index(oodle.method) if oodle.method in known else len(known)
     for i, _, freed in plan:
         if i not in entries:
             continue
@@ -261,8 +265,9 @@ def shrink(c: Container, jobs: List[_Job], drop: int, min_dim: int,
             p = c.blocks_at + b * 12
             table[p : p + 12] = (
                 off.to_bytes(5, "little") + packed.to_bytes(3, "little")
-                + size.to_bytes(3, "little") + bytes([method])
+                + size.to_bytes(3, "little") + bytes([packer if method else 0])
             )
+    c.with_method(table, oodle.method)
     tmp = c.utoc.with_name(c.utoc.name + ".tmp")
     tmp.write_bytes(table)
     os.replace(tmp, c.utoc)

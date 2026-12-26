@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-from fg_slim.core import compact, sparse
+from fg_slim.core import compact, sparse, steps
 from fg_slim.core.base import GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_wmv_bytes
 from fg_slim.core.steam import dir_size_bytes, file_size_on_disk
@@ -360,10 +360,20 @@ class MBTLModule(GameModule):
         orig_total = dir_size_bytes(game_dir)
         step = 0
 
+        def going(p: Path) -> str:
+            for oid, names in (("story_art", STORY_ART_WHOLE_BINS), ("gallery_art", GALLERY_ART_WHOLE_BINS)):
+                if oid in selected_ids and p in _existing_bins(game_dir, names):
+                    return oid
+            return "unused_langs"
+
+        at = steps.along(
+            [going(p) for p in whole_bins] + [cat for cat, _, _ in sparse_jobs] + ["movies"] * len(movies)
+        )
         for p in whole_bins:
+            at(step)
             step += 1
             if progress_cb:
-                progress_cb(step, total_steps, f"Removing {p.name}")
+                progress_cb(step, total_steps, p.name)
             if keep_backup:
                 dst = bdir / p.relative_to(game_dir)
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -375,15 +385,17 @@ class MBTLModule(GameModule):
                 p.unlink()
 
         for cat, bn, ranges in sparse_jobs:
+            at(step)
             step += 1
             if progress_cb:
-                progress_cb(step, total_steps, f"Sparse-punching {cat} in {bn}")
+                progress_cb(step, total_steps, bn)
             bak_file = (bdir / f"{bn}.{cat}.ranges") if keep_backup else None
             sparse.punch(game_dir / bn, ranges, bak_file)
 
         if movies:
             wmv_stub = get_dummy_wmv_bytes()
             for p in movies:
+                at(step)
                 step += 1
                 if keep_backup:
                     dst = bdir / p.relative_to(game_dir)
@@ -392,9 +404,10 @@ class MBTLModule(GameModule):
                         sparse.move_file(p, dst)
                 p.write_bytes(wmv_stub)
                 if progress_cb:
-                    progress_cb(step, total_steps, f"Stubbing {p.name}")
+                    progress_cb(step, total_steps, p.name)
 
         if "compact" in selected_ids:
+            steps.begin(["compact"], progress_cb)
             compact.compress_files(self._compact_targets(game_dir), progress_cb)
 
         new_total = dir_size_bytes(game_dir)

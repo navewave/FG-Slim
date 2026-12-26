@@ -6,7 +6,7 @@ import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Optional, Set
+from typing import Callable, Dict, List, Optional, Set
 
 BACKUP_DIR = "_fg_slim_backup"
 
@@ -32,13 +32,27 @@ class ScanResult:
 ProgressCb = Optional[Callable[[int, int, str], None]]
 
 
+def files_below(top: Path) -> Dict[Path, int]:
+    """Every file below a folder with its size. Much faster than asking for each one."""
+    out: Dict[Path, int] = {}
+    todo = [str(top)] if top.is_dir() else []
+    while todo:
+        with os.scandir(todo.pop()) as entries:
+            for e in entries:
+                if e.is_dir():
+                    todo.append(e.path)
+                elif e.is_file():
+                    out[Path(e.path)] = e.stat().st_size
+    return out
+
+
 class GameModule(ABC):
     id: str = ""
     name: str = ""
     app_id: str = ""
     dir_hints: tuple[str, ...] = ()
     launch_options_note: str = ""
-    uses_oodle: bool = False  # some options need oo2core_9_win64.dll, which we can't ship
+    uses_oodle: bool = False  # some options read files that Oodle packed
 
     @abstractmethod
     def scan(self, game_dir: Path) -> ScanResult:
@@ -59,16 +73,15 @@ class GameModule(ABC):
         """Restore backed-up files for this game."""
 
     def scan_inputs(self, game_dir: Path) -> List[Path]:
-        """Files (or whole folders) that fully decide what scan() returns, for games that are slow to scan.
+        """Files (or whole folders) that fully decide what scan() returns.
 
         The result is then reused until one of them changes. Return [] to always scan.
         """
-        return []
+        return [game_dir]
 
     def backup_files(self, game_dir: Path) -> List[Path]:
         """Every file that belongs to this game's backup. Override if some live elsewhere."""
-        bdir = game_dir / BACKUP_DIR
-        return [p for p in bdir.rglob("*") if p.is_file()] if bdir.is_dir() else []
+        return list(files_below(game_dir / BACKUP_DIR))
 
     def has_backup(self, game_dir: Path) -> bool:
         return bool(self.backup_files(game_dir))

@@ -22,7 +22,7 @@ from typing import Dict, List, Set, Tuple
 
 from Crypto.Cipher import AES
 
-from fg_slim.core import iostore, sparse
+from fg_slim.core import iostore, sparse, steps
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.steam import dir_size_bytes, file_size_on_disk
 
@@ -324,13 +324,14 @@ class CotWModule(GameModule):
         _drop_stale_backups(game_dir)
 
         if "movies" in selected_ids:
+            steps.begin(["movies"], progress_cb)
             paks = [pdir / n for n in MOVIE_PAKS if (pdir / n).is_file() and (pdir / n).stat().st_size >= 10000]
             for idx, pak in enumerate(paks):
                 ranges, _mcnt = _movie_sparse_ranges(pak)
                 if not sparse.still_allocated(pak, ranges):
                     continue
                 if progress_cb:
-                    progress_cb(idx + 1, len(paks), f"Sparse-punching {pak.name}")
+                    progress_cb(idx + 1, len(paks), pak.name)
                 bak_file = (bdir / pak.relative_to(game_dir)).with_suffix(".pak.ranges") if keep_backup else None
                 sparse.punch(pak, ranges, bak_file)
                 if keep_backup:
@@ -338,9 +339,10 @@ class CotWModule(GameModule):
                 did = True
 
         if "optional_textures" in selected_ids:
+            steps.begin(["optional_textures"], progress_cb)
             for n, p in enumerate(files := _optional_files(game_dir), 1):
                 if progress_cb:
-                    progress_cb(n, len(files), f"Moving out {p.name}")
+                    progress_cb(n, len(files), p.name)
                 if keep_backup:
                     dst = bdir / p.relative_to(game_dir)
                     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -352,10 +354,11 @@ class CotWModule(GameModule):
                 did = True
 
         if "padding" in selected_ids:
+            steps.begin(["padding"], progress_cb)
             containers = iostore.open_all(pdir, layout_only=True)
             for n, c in enumerate(containers, 1):
                 if progress_cb:
-                    progress_cb(n, len(containers), f"Freeing empty space ({c.utoc.stem})")
+                    progress_cb(n, len(containers), c.ucas.name)
                 todo = sparse.still_allocated(c.ucas, iostore.padding(c))
                 did |= sparse.punch(c.ucas, iostore.only_zeros(c.ucas, todo), None) > 0
 

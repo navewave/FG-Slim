@@ -258,6 +258,7 @@ def _encode_dds_with_texconv(img: Image.Image, target_fmt: str, texconv_exe: str
             "-m", "1",
             "-y",
             "-nologo",
+            "-singleproc",  # several run next to each other already
             "-o", str(tmp),
             str(in_png),
         ]

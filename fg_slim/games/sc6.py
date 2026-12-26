@@ -16,7 +16,7 @@ import os
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-from fg_slim.core import applied, sparse, ue4_pak
+from fg_slim.core import applied, sparse, steps, ue4_pak
 from fg_slim.core.base import GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_mp4_bytes
 from fg_slim.core.steam import dir_size_bytes
@@ -265,8 +265,7 @@ class SC6Module(GameModule):
             pak1 = pdir / "pakchunk1-WindowsNoEditor.pak"
             if pak1.is_file():
                 did = True
-                if progress_cb:
-                    progress_cb(1, 3, "Removing pakchunk1-WindowsNoEditor.pak")
+                steps.begin(["story_cutins"], progress_cb)
                 if keep_backup:
                     dst = bdir / pak1.relative_to(game_dir)
                     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -281,6 +280,7 @@ class SC6Module(GameModule):
             mdir = _movies_dir(game_dir)
             stub = get_dummy_mp4_bytes()
             if mdir.is_dir():
+                steps.begin(["movies"], progress_cb)
                 for p in mdir.glob("*.mp4"):
                     if p.name.lower() in KEEP_MOVIES or p.stat().st_size <= len(stub) + 1024:
                         continue
@@ -297,6 +297,7 @@ class SC6Module(GameModule):
                     p.write_bytes(stub)
 
         pak0 = pdir / "pakchunk0-WindowsNoEditor.pak"
+        steps.begin(selected_ids - {"story_cutins", "movies"}, progress_cb)
         if pak0.is_file() and _rewrite_pak0(pak0, game_dir, selected_ids, keep_backup, progress_cb):
             did = True
 

@@ -39,11 +39,16 @@ def save(name: str, value: Any) -> None:
         tmp.unlink(missing_ok=True)
 
 
+# Core files that have no say in what a scan finds.
+_NOT_SCANNING = {"gentle.py", "steps.py", "library.py", "updates.py", "update_key.py", "copies.py", "history.py", "test_harness.py"}
+
+
 def _code_files(mod: GameModule) -> List[Path]:
     if getattr(sys, "frozen", False):
         return [Path(sys.executable)]
     source = sys.modules[type(mod).__module__].__file__
-    return [Path(source), *sorted(Path(__file__).parent.glob("*.py"))]
+    core = sorted(Path(__file__).parent.glob("*.py"))
+    return [Path(source), *(p for p in core if p.name not in _NOT_SCANNING)]
 
 
 def _tree_hash(folder: Path) -> str:
@@ -83,26 +88,39 @@ def forget(mod: GameModule) -> None:
         pass
 
 
-def scan(mod: GameModule, game_dir: Path) -> ScanResult:
-    """mod.scan(), skipped when nothing it depends on has changed."""
+def _state(mod: GameModule, game_dir: Path) -> Optional[List[List[Any]]]:
     inputs = mod.scan_inputs(game_dir)
-    before = _fingerprint(inputs + _code_files(mod)) if inputs else None
-    if before is None:
-        return mod.scan(game_dir)
+    return _fingerprint(inputs + _code_files(mod)) if inputs else None
 
-    name = f"scan_{mod.id}.json"
-    hit = read(name)
+
+def _known(mod: GameModule, state: Optional[List[List[Any]]]) -> Optional[ScanResult]:
+    hit = read(f"scan_{mod.id}.json") if state is not None else None
     try:
-        if hit["fingerprint"] == before:
+        if hit["fingerprint"] == state:
             res = hit["result"]
             return ScanResult(
                 res["total_bytes"], [SlimOption(**o) for o in res["options"]], res["notes"]
             )
     except (KeyError, TypeError):
         pass
+    return None
+
+
+def known(mod: GameModule, game_dir: Path) -> Optional[ScanResult]:
+    """The remembered result, or None when the game has to be read again."""
+    return _known(mod, _state(mod, game_dir))
+
+
+def scan(mod: GameModule, game_dir: Path) -> ScanResult:
+    """mod.scan(), skipped when nothing it depends on has changed."""
+    before = _state(mod, game_dir)
+    if before is None:
+        return mod.scan(game_dir)
+    if (hit := _known(mod, before)) is not None:
+        return hit
 
     result = mod.scan(game_dir)
     # Don't remember a result if the files changed while they were being read.
-    if _fingerprint(inputs + _code_files(mod)) == before:
-        save(name, {"fingerprint": before, "result": asdict(result)})
+    if _state(mod, game_dir) == before:
+        save(f"scan_{mod.id}.json", {"fingerprint": before, "result": asdict(result)})
     return result

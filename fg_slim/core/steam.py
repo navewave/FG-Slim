@@ -43,10 +43,51 @@ class InstalledApp:
     state_flags: int
     size_on_disk: int
     build_id: str = ""
+    updated: int = 0  # when Steam last installed or updated it, in seconds since 1970
+
+
+_LIBRARIES = "libraries"  # in settings.json
+
+
+def added_libraries() -> List[Path]:
+    """`steamapps` folders the player added by hand."""
+    from fg_slim.core import scan_cache
+
+    saved = scan_cache.read("settings.json")
+    found = saved.get(_LIBRARIES) if isinstance(saved, dict) else None
+    return [Path(p) for p in found if isinstance(p, str)] if isinstance(found, list) else []
+
+
+def _save_libraries(libs: List[Path]) -> None:
+    from fg_slim.core import scan_cache
+
+    saved = scan_cache.read("settings.json")
+    saved = saved if isinstance(saved, dict) else {}
+    saved[_LIBRARIES] = [str(p) for p in libs]
+    scan_cache.save("settings.json", saved)
+    if added_libraries() != libs:
+        raise RuntimeError("The setting couldn't be saved.")
+
+
+def add_library(folder: Path) -> None:
+    """Adds a Steam library. Any folder in it will do, down to a game's own."""
+    folder = Path(os.path.abspath(folder))
+    tries = [folder / "steamapps", *(p for p in (folder, *folder.parents) if p.name.lower() == "steamapps")]
+    lib = next((p for p in tries if (p / "common").is_dir()), None)
+    if lib is None:
+        raise RuntimeError("That isn't a Steam library. Pick the folder that has \"steamapps\" in it.")
+    if any(os.path.normcase(lib) == os.path.normcase(p) for p in get_steam_libraries()):
+        raise RuntimeError("FG-Slim already looks there.")
+    _save_libraries([*added_libraries(), lib])
+
+
+def remove_library(lib: Path) -> None:
+    """Stops looking in a library that was added by hand. Nothing in it is touched."""
+    _save_libraries([p for p in added_libraries() if os.path.normcase(p) != os.path.normcase(lib)])
 
 
 def get_steam_libraries() -> List[Path]:
-    """Return all Steam `steamapps` folders found via libraryfolders.vdf."""
+    """All `steamapps` folders: the ones Steam lists, and the ones the player added."""
     libs: List[Path] = []
     candidates = list(STEAM_VDF_CANDIDATES)
     reg_vdf = _get_registry_steam_vdf()
@@ -62,6 +103,8 @@ def get_steam_libraries() -> List[Path]:
                 libs.append(p)
         if vdf.parent not in libs and vdf.parent.is_dir():
             libs.append(vdf.parent)
+    known = {os.path.normcase(p) for p in libs}
+    libs += [p for p in added_libraries() if os.path.normcase(p) not in known and p.is_dir()]
     return libs
 
 
@@ -76,6 +119,7 @@ def scan_installed_apps() -> Dict[str, InstalledApp]:
             m_dir = re.search(r'"installdir"\s+"([^"]+)"', txt)
             m_state = re.search(r'"StateFlags"\s+"(\d+)"', txt)
             m_size = re.search(r'"SizeOnDisk"\s+"(\d+)"', txt)
+            m_updated = re.search(r'"LastUpdated"\s+"(\d+)"', txt)
             m_build = re.search(r'"buildid"\s+"(\d+)"', txt)
             if not (m_id and m_dir):
                 continue
@@ -90,6 +134,7 @@ def scan_installed_apps() -> Dict[str, InstalledApp]:
                 state_flags=int(m_state.group(1)) if m_state else 0,
                 size_on_disk=int(m_size.group(1)) if m_size else 0,
                 build_id=m_build.group(1) if m_build else "",
+                updated=int(m_updated.group(1)) if m_updated else 0,
             )
     return apps
 
@@ -234,16 +279,27 @@ def find_steam_icon_image(app_id: str) -> Optional[Path]:
     return None
 
 
+def _open_in_steam(action: str, app_id: str) -> None:
+    """At normal priority: Steam may start from this, and must not take over FG-Slim's lower one."""
+    flags = getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    subprocess.Popen(["cmd", "/c", "start", "", f"steam://{action}/{app_id}"], creationflags=flags)
+
+
 def steam_run(app_id: str) -> None:
-    subprocess.Popen(["cmd", "/c", "start", "", f"steam://run/{app_id}"], shell=False)
+    _open_in_steam("run", app_id)
 
 
 def steam_install(app_id: str) -> None:
-    subprocess.Popen(["cmd", "/c", "start", "", f"steam://install/{app_id}"], shell=False)
+    _open_in_steam("install", app_id)
 
 
 def steam_uninstall(app_id: str) -> None:
-    subprocess.Popen(["cmd", "/c", "start", "", f"steam://uninstall/{app_id}"], shell=False)
+    _open_in_steam("uninstall", app_id)
+
+
+def verify_in_steam(app_id: str) -> None:
+    """Steam compares every file with the original and downloads the ones that differ."""
+    _open_in_steam("validate", app_id)
 
 
 _APPS_SECTION_PATH = ("userlocalconfigstore", "software", "valve", "steam", "apps")
@@ -481,6 +537,7 @@ def apply_steam_launch_option(app_id: str, flag: str, restart_steam: bool = True
             flags |= subprocess.DETACHED_PROCESS
         if hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP"):
             flags |= subprocess.CREATE_NEW_PROCESS_GROUP
+        flags |= getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0)
         subprocess.Popen([str(steam_exe)], creationflags=flags)
         return f"Added '{flag}' to Steam Launch Options ({patched_count} config) and restarted Steam."
 

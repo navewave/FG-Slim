@@ -7,8 +7,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-/// Rough guess for a game never done before, only used to weigh games against each other.
-const BYTES_PER_SEC: f64 = 150e6;
 /// A round has to be this far along before its speed says anything.
 const MIN_PART: f64 = 0.04;
 const MIN_SECS: f64 = 4.0;
@@ -28,19 +26,20 @@ pub struct Pace {
     step: u64,
     steps: u64,
     round_began: f64,
+    /// A rough guess for what this game still needs after the current round.
+    ahead: f64,
     /// When the run is expected to end, evened out so the text doesn't jump around.
     end: Option<f64>,
     asked: f64,
-    best: f64,
 }
 
 impl Pace {
-    /// Per game: how much there is to do, and how long it took before.
-    pub fn new(games: Vec<(u64, Option<f64>)>) -> Self {
+    /// Per game: a rough guess of how long it takes, and how long it took before.
+    pub fn new(games: Vec<(f64, Option<f64>)>) -> Self {
         let games = games
             .into_iter()
-            .map(|(bytes, before)| Guess {
-                secs: before.unwrap_or(bytes as f64 / BYTES_PER_SEC + 5.0).max(1.0),
+            .map(|(guess, before)| Guess {
+                secs: before.unwrap_or(guess).max(1.0),
                 known: before.is_some(),
             })
             .collect();
@@ -52,9 +51,9 @@ impl Pace {
             step: 0,
             steps: 0,
             round_began: 0.0,
+            ahead: 0.0,
             end: None,
             asked: 0.0,
-            best: 0.0,
         }
     }
 
@@ -65,6 +64,10 @@ impl Pace {
         (self.step, self.steps) = (step, steps);
     }
 
+    pub fn ahead(&mut self, secs: f64) {
+        self.ahead = secs;
+    }
+
     /// Returns how long the game took.
     pub fn game_done(&mut self, now: f64) -> f64 {
         let secs = now - self.began;
@@ -73,7 +76,7 @@ impl Pace {
         }
         self.index += 1;
         self.began = now;
-        (self.step, self.steps, self.round_began) = (0, 0, now);
+        (self.step, self.steps, self.round_began, self.ahead) = (0, 0, now, 0.0);
         secs
     }
 
@@ -89,7 +92,7 @@ impl Pace {
     fn current(&self, now: f64) -> Option<f64> {
         let g = self.games.get(self.index)?;
         let (part, took) = (self.part(), now - self.round_began);
-        let live = (part >= MIN_PART && took >= MIN_SECS).then(|| took * (1.0 - part) / part);
+        let live = (part >= MIN_PART && took >= MIN_SECS).then(|| took * (1.0 - part) / part + self.ahead);
         // Without an earlier run, the games finished so far show how fast this PC is.
         let whole = if g.known {
             Some(g.secs)
@@ -99,12 +102,13 @@ impl Pace {
         let old = whole.map(|s| s - (now - self.began)).filter(|s| *s > 0.0);
         match (live, old) {
             (Some(l), Some(o)) => Some(l * part + o * (1.0 - part)),
-            (l, o) => l.or(o),
+            // Longer than expected, or between two rounds: go by the rough guess for what is left.
+            (l, o) => l.or(o).or((whole.is_some() || self.end.is_some()).then_some(self.ahead)),
         }
     }
 
-    /// Seconds left for the whole run, or None while there is nothing to go by.
-    pub fn left(&mut self, now: f64) -> Option<f64> {
+    /// Seconds left for this game and for the whole run, or None with nothing to go by.
+    pub fn left(&mut self, now: f64) -> Option<(f64, f64)> {
         let current = self.current(now)?;
         // Games without an earlier run go by how this run compares to the rough guess.
         let g = &self.games[self.index];
@@ -119,22 +123,8 @@ impl Pace {
         self.asked = now;
         let end = self.end.map_or(target, |e| e + (target - e) * blend);
         self.end = Some(end);
-        Some((end - now).max(0.0))
-    }
-
-    /// 0 to 1 for the whole run. Never goes back.
-    pub fn done(&mut self, now: f64) -> f32 {
-        let f = match self.left(now) {
-            Some(left) => now / (now + left).max(0.001),
-            None => {
-                let all: f64 = self.games.iter().map(|g| g.secs).sum();
-                let past: f64 = self.games.iter().take(self.index).map(|g| g.secs).sum();
-                let g = self.games.get(self.index).map_or(0.0, |g| g.secs);
-                (past + g * self.part() * 0.9) / all.max(1.0)
-            }
-        };
-        self.best = self.best.max(f.min(0.99));
-        self.best as f32
+        let all = (end - now).max(0.0);
+        Some(((all - later).max(0.0), all))
     }
 }
 
@@ -189,51 +179,58 @@ impl Times {
 mod tests {
     use super::*;
 
-    const GB: u64 = 1_000_000_000;
+    fn all(p: &mut Pace, now: f64) -> f64 {
+        p.left(now).unwrap().1
+    }
+
+    #[test]
+    fn a_time_once_shown_does_not_go_away() {
+        let mut p = Pace::new(vec![(10.0, None), (10.0, None)]);
+        p.game_done(10.0);
+        assert!(p.left(12.0).is_some());
+        p.step(0, 0, 25.0);
+        assert!(p.left(25.0).is_some());
+    }
 
     #[test]
     fn steady_work_is_estimated_from_its_speed() {
-        let mut p = Pace::new(vec![(GB, None)]);
+        let mut p = Pace::new(vec![(12.0, None)]);
         p.step(0, 100, 0.0);
         assert_eq!(p.left(1.0), None);
         for t in 1..=50 {
             p.step(t, 100, t as f64);
             p.left(t as f64);
         }
-        let left = p.left(50.0).unwrap();
+        let left = all(&mut p, 50.0);
         assert!((left - 50.0).abs() < 3.0, "{left}");
-        assert!((p.done(50.0) - 0.5).abs() < 0.03);
     }
 
     #[test]
-    fn a_second_round_never_moves_the_bar_back() {
-        let mut p = Pace::new(vec![(GB, None)]);
-        let mut last = 0.0;
-        for t in 0..=40 {
-            p.step(t % 20, 20, t as f64);
-            let f = p.done(t as f64);
-            assert!(f >= last && f < 1.0);
-            last = f;
-        }
+    fn work_after_this_round_counts_too() {
+        let mut p = Pace::new(vec![(100.0, None)]);
+        p.step(0, 100, 0.0);
+        p.ahead(30.0);
+        p.step(50, 100, 10.0);
+        assert!((all(&mut p, 10.0) - 40.0).abs() < 0.1);
     }
 
     #[test]
     fn an_earlier_run_gives_an_estimate_right_away() {
-        let mut p = Pace::new(vec![(GB, Some(120.0)), (GB, Some(60.0))]);
-        assert!((p.left(0.0).unwrap() - 180.0).abs() < 0.1);
+        let mut p = Pace::new(vec![(12.0, Some(120.0)), (12.0, Some(60.0))]);
+        assert_eq!(p.left(0.0), Some((120.0, 180.0)));
         assert_eq!(p.game_done(100.0), 100.0);
-        assert!(p.done(100.0) > 0.5);
+        assert!(all(&mut p, 100.0) < 180.0);
     }
 
     #[test]
     fn the_first_game_sets_the_pace_for_the_rest() {
         // Three times slower than the rough guess.
-        let mut p = Pace::new(vec![(15 * GB, None), (15 * GB, None)]);
+        let mut p = Pace::new(vec![(105.0, None), (105.0, None)]);
         p.game_done(315.0);
-        assert!((p.left(315.0).unwrap() - 315.0).abs() < 0.1);
+        assert!((all(&mut p, 315.0) - 315.0).abs() < 0.1);
         p.step(0, 10, 315.0);
         p.step(5, 10, 315.0 + 157.5);
-        assert!((p.left(315.0 + 157.5).unwrap() - 157.5).abs() < 2.0);
+        assert!((all(&mut p, 315.0 + 157.5) - 157.5).abs() < 2.0);
     }
 
     #[test]

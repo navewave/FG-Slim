@@ -17,7 +17,7 @@ import os
 from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
-from fg_slim.core import applied, silence, sparse, ue4_pak
+from fg_slim.core import applied, silence, sparse, steps, ue4_pak
 from fg_slim.core.base import GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.movie_ops import get_dummy_mp4_bytes
 from fg_slim.core.steam import dir_size_bytes
@@ -255,6 +255,7 @@ class SamShoModule(GameModule):
         orig_total = dir_size_bytes(game_dir)
         did = False
         if "debug_pdbs" in selected_ids:
+            steps.begin(["debug_pdbs"], progress_cb)
             for p in _find_pdbs(game_dir):
                 did = True
                 dst = game_dir / "_fg_slim_backup" / p.relative_to(game_dir)
@@ -263,8 +264,9 @@ class SamShoModule(GameModule):
                     sparse.move_file(p, dst)
                 else:
                     p.unlink()
-        for path in _paks(game_dir):
-            did |= _rewrite(path, game_dir, selected_ids, keep_backup, progress_cb)
+        steps.begin(selected_ids - {"debug_pdbs"}, progress_cb)
+        for path, report in steps.by_size(progress_cb, _paks(game_dir)):
+            did |= _rewrite(path, game_dir, selected_ids, keep_backup, report)
         if not did:
             return "Nothing selected."
         new_total = dir_size_bytes(game_dir)

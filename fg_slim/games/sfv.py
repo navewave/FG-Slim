@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Set, Tuple
 
-from fg_slim.core import applied, sparse, ue4_pak, ue48_assets
+from fg_slim.core import applied, gentle, sparse, steps, ue48_assets, ue4_pak
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.history import NOTHING
 from fg_slim.core.movie_ops import get_sfv_wmv_bytes
@@ -105,10 +105,10 @@ TEXTS: Dict[str, Tuple[str, str, bool]] = {
     "music_off": ("Remove All Music", "Turn music off in the game's options as well", False),
     "alt_costumes": (
         "Remove Alternate Costumes",
-        "Default costumes and their colors stay; opponents' missing costumes show as the default",
+        "For online play through Polarity or Ember only. Default costumes and their colors stay; opponents' missing costumes show as the default",
         False,
     ),
-    "other_stages": ("Remove All Stages but Training", "The other stages disappear from the stage select", False),
+    "other_stages": ("Remove All Stages but Training", "For online play through Polarity or Ember only. The other stages disappear from the stage select", False),
 }
 
 
@@ -158,10 +158,6 @@ def _limit(path: str, options: Set[str]) -> Optional[int]:
     elif _STAGE_TEXTURE.search(path) and "mipdrop_stages" in options:
         return 512
     return None
-
-
-def _workers() -> int:
-    return max(1, (os.cpu_count() or 2) - 2)
 
 
 def _assets(pak: ue4_pak.Pak, skip: Set[str], pool: ThreadPoolExecutor) -> Iterator[_Asset]:
@@ -266,7 +262,7 @@ class SFVModule(GameModule):
         stub = len(get_sfv_wmv_bytes())
         found: Dict[str, List[int]] = {o: [] for o in TEXTS}
         found["movies"] = [p.stat().st_size - stub for p in _movies(game_dir)]
-        with ThreadPoolExecutor(_workers()) as pool:
+        with ThreadPoolExecutor(gentle.workers()) as pool:
             for path in _paks(game_dir):
                 try:
                     pak = ue4_pak.Pak(path, SFV_AES_KEY)
@@ -305,6 +301,8 @@ class SFVModule(GameModule):
         options = selected_ids & TEXTS.keys()
         before = dir_size_bytes(game_dir)
         did = False
+        if "movies" in options:
+            steps.begin(["movies"], progress_cb)
         for p in _movies(game_dir) if "movies" in options else []:
             if keep_backup:
                 bak = game_dir / BACKUP_DIR / p.relative_to(game_dir)
@@ -313,9 +311,10 @@ class SFVModule(GameModule):
             p.write_bytes(get_sfv_wmv_bytes())
             did = True
         if options - {"movies"}:
-            with ThreadPoolExecutor(_workers()) as pool:
-                for path in _paks(game_dir):
-                    did |= _rewrite(path, game_dir, options, keep_backup, pool, progress_cb)
+            steps.begin(options - {"movies"}, progress_cb)
+            with ThreadPoolExecutor(gentle.workers()) as pool:
+                for path, report in steps.by_size(progress_cb, _paks(game_dir)):
+                    did |= _rewrite(path, game_dir, options, keep_backup, pool, report)
         if not did:
             return NOTHING
         after = dir_size_bytes(game_dir)

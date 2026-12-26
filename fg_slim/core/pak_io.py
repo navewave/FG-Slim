@@ -1,4 +1,4 @@
-"""UE4 Pak v11 Reader, Raw Stream-Copy Writer, and Oodle/Zlib Codec."""
+"""UE4 Pak v11 Reader, Raw Stream-Copy Writer, and Codec."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import struct
 import sys
 import zlib
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
 
@@ -25,97 +24,46 @@ FNV64_OFFSET = 0xCBF29CE484222325
 FNV64_PRIME = 0x100000001B3
 
 
-OODLE_DLL = "oo2core_9_win64.dll"
-# Where games keep it, below steamapps/common. Searching everything would take too long.
-_OODLE_PLACES = ("*", "*/*", "*/bin/x64", "*/*/Binaries/Win64", "*/Engine/Binaries/ThirdParty/Oodle/*")
-
-
-@lru_cache(maxsize=None)
-def find_oodle_dll(explicit_path: Optional[str] = None) -> Optional[str]:
-    """Locate oo2core_9_win64.dll in the tools folder or any installed Steam game."""
-    if explicit_path and os.path.isfile(explicit_path):
-        return explicit_path
-
-    here = (
-        Path(sys.executable).resolve().parent
-        if getattr(sys, "frozen", False)
-        else Path(__file__).resolve().parent
-    )
-    candidates = [
-        here / "tools" / "oo2core_9_win64.dll",
-        here / "oo2core_9_win64.dll",
-        here.parent.parent / "tools" / "oo2core_9_win64.dll",
-    ]
-    for c in candidates:
-        if c.is_file():
-            return str(c)
-
-    from fg_slim.core.steam import get_steam_libraries
-
-    for steamapps in get_steam_libraries():
-        for pattern in _OODLE_PLACES:
-            for dll in sorted((steamapps / "common").glob(f"{pattern}/{OODLE_DLL}")):
-                return str(dll)
+def _find_unkraken() -> Optional[str]:
+    here = Path(__file__).resolve().parent.parent.parent
+    # Updated scripts are somewhere else than the app, which has one too.
+    for folder in (here, Path(os.environ.get("FG_SLIM_HOME") or here)):
+        dll = folder / "tools" / "unkraken.dll"
+        if dll.is_file():
+            return str(dll)
     return None
 
 
 class OodleCodec:
-    """Wrapper around oo2core_9_win64.dll for OodleLZ_Decompress and OodleLZ_Compress."""
+    """Reads what Oodle packed, and packs new data with Zlib.
 
-    def __init__(self, dll_path: Optional[str] = None):
-        resolved = find_oodle_dll(dll_path)
-        self.dll_path = resolved
-        self._lib = None
-        if resolved:
-            lib = ctypes.WinDLL(resolved)
-            lib.OodleLZ_Decompress.argtypes = [
-                ctypes.c_void_p, ctypes.c_size_t,
-                ctypes.c_void_p, ctypes.c_size_t,
-                ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                ctypes.c_void_p, ctypes.c_size_t,
-                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-                ctypes.c_size_t, ctypes.c_int,
-            ]
-            lib.OodleLZ_Decompress.restype = ctypes.c_ssize_t
+    Oodle itself can't be included. Unreal has Zlib built in, and reads files that use both.
+    """
 
-            lib.OodleLZ_Compress.argtypes = [
-                ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t,
-                ctypes.c_void_p, ctypes.c_int,
-                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-                ctypes.c_void_p, ctypes.c_size_t,
-            ]
-            lib.OodleLZ_Compress.restype = ctypes.c_ssize_t
-            self._lib = lib
+    method = "Zlib"  # Unreal's name for what `compress` makes
+
+    def __init__(self) -> None:
+        self._unpack = None
+        if dll := _find_unkraken():
+            self._unpack = ctypes.CDLL(dll).kraken_unpack
+            self._unpack.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
 
     @property
     def available(self) -> bool:
-        return self._lib is not None
+        return self._unpack is not None
 
     def decompress(self, src: bytes, uncomp_size: int) -> bytes:
-        if not self._lib:
-            raise RuntimeError("Oodle DLL not found; cannot decompress Oodle block")
+        """Unpacks a block that Oodle packed."""
+        if not self._unpack:
+            raise RuntimeError("tools/unkraken.dll is missing, so packed game files can't be read.")
         dst = ctypes.create_string_buffer(uncomp_size)
-        res = self._lib.OodleLZ_Decompress(
-            src, len(src), dst, uncomp_size,
-            1, 0, 0, None, 0, None, None, None, 0, 3
-        )
-        if res != uncomp_size:
-            raise RuntimeError(f"OodleLZ_Decompress failed: got {res}, expected {uncomp_size}")
+        if self._unpack(src, len(src), dst, uncomp_size) != 1:
+            raise RuntimeError("A packed game file is damaged and can't be read.")
         return dst.raw
 
-    def compress(self, src: bytes, compressor: int = 8, level: int = 4) -> bytes:
-        """Compress using Oodle Kraken (8) at Normal level (4)."""
-        if not self._lib:
-            raise RuntimeError("Oodle DLL not found; cannot compress with Oodle")
-        max_out = len(src) + 65536
-        dst = ctypes.create_string_buffer(max_out)
-        res = self._lib.OodleLZ_Compress(
-            compressor, src, len(src), dst, level,
-            None, None, None, None, 0
-        )
-        if res <= 0:
-            raise RuntimeError(f"OodleLZ_Compress failed: {res}")
-        return dst.raw[:res]
+    @staticmethod
+    def compress(src: bytes, level: int = 6) -> bytes:
+        return zlib.compress(src, level)
 
 
 def aes_decrypt(data: bytes, key: bytes = GBVSR_AES_KEY) -> bytes:
@@ -477,7 +425,7 @@ class PakReader:
 
 
 class PakWriter:
-    """Writes UE4 Pak v11 archives with AES-256-ECB encrypted index and Oodle/Zlib/Raw support."""
+    """Writes UE4 Pak v11 archives with AES-256-ECB encrypted index and Zlib/Raw support."""
 
     def __init__(
         self,
@@ -526,9 +474,8 @@ class PakWriter:
         full_path: str,
         data: bytes,
         compress: bool = True,
-        prefer_oodle: bool = True,
     ) -> None:
-        """Write a new or modified entry, compressing with Oodle (or Zlib) if beneficial."""
+        """Write a new or modified entry, compressing it if beneficial."""
         offset = self._fp.tell()
         uncomp_size = len(data)
 
@@ -540,14 +487,12 @@ class PakWriter:
             self._records.append((full_path, offset, uncomp_size, uncomp_size, 0, 0, 0, ()))
             return
 
-        use_oodle = prefer_oodle and self.oodle.available
-        cm = 1 if use_oodle else 2
+        cm = 2  # Zlib, see the names in `finalize`
         cbs = DEFAULT_BLOCK_SIZE
         blocks_data: List[bytes] = []
         for pos in range(0, uncomp_size, cbs):
             chunk = data[pos : pos + cbs]
-            cchunk = self.oodle.compress(chunk) if use_oodle else zlib.compress(chunk, level=6)
-            blocks_data.append(cchunk)
+            blocks_data.append(self.oodle.compress(chunk))
 
         total_comp = sum(len(b) for b in blocks_data)
         if total_comp >= uncomp_size:

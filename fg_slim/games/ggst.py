@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO, Callable, Dict, Iterator, List, Set, Tuple
 
-from fg_slim.core import pak_v9, silence, sparse, ue425_textures
+from fg_slim.core import pak_v9, silence, sparse, steps, ue425_textures
 from fg_slim.core.base import GameModule, PakBakMixin, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.history import NOTHING
 from fg_slim.core.movie_ops import get_ggst_mp4_bytes
@@ -190,6 +190,7 @@ class GGSTModule(PakBakMixin, GameModule):
         progress_cb: ProgressCb = None,
     ) -> str:
         pak = self._pak_path(game_dir)
+        steps.begin(selected_ids, progress_cb)  # one new archive with every change in it
         _, _, entries = pak_v9.parse_pak(str(pak), GGST_AES_KEY)
         drop: Set[str] = set()
         replace: Dict[str, Callable[[BinaryIO], bytes]] = {}
@@ -221,7 +222,7 @@ class GGSTModule(PakBakMixin, GameModule):
         tmp, bak = Path(f"{pak}.new"), self._bak_path(game_dir)
         pak_v9.rewrite_pak(
             str(pak), str(tmp), GGST_AES_KEY, drop, replace, compress,
-            (lambda i, n: progress_cb(i, n, "Rewriting the archive")) if progress_cb else None,
+            (lambda i, n: progress_cb(i, n, pak.name)) if progress_cb else None,
         )
         pak_v9.parse_pak(str(tmp), GGST_AES_KEY)  # raises if the index was not written properly
         if keep_backup and not bak.exists():

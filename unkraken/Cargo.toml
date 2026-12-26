@@ -1,0 +1,16 @@
+[package]
+name = "unkraken"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Reads data packed with Oodle Kraken, Mermaid and Leviathan"
+[lib]
+crate-type = ["cdylib"]
+[features]
+x86_sse = []
+verbose_errors = []
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+[workspace]

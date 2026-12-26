@@ -11,10 +11,29 @@ pub struct Wording {
 }
 
 pub fn wording(game_id: &str, opt: &SlimOption) -> Wording {
-    let (title, effect) = match (game_id, opt.id.as_str()) {
+    match known(game_id, &opt.id) {
+        Some((title, effect)) => Wording { title: title.to_string(), effect: effect.to_string() },
+        None => Wording {
+            title: without_verb(&opt.label),
+            effect: opt.description.clone(),
+        },
+    }
+}
+
+/// The name of a change made earlier, when only its id is left.
+pub fn title(game_id: &str, opt_id: &str) -> String {
+    match known(game_id, opt_id) {
+        Some((title, _)) => title.to_string(),
+        None => "Other files".to_string(),
+    }
+}
+
+fn known(game_id: &str, opt_id: &str) -> Option<(&'static str, &'static str)> {
+    Some(match (game_id, opt_id) {
         // Story and side modes
         ("gbvsr", "story") => ("Story mode", "You won't be able to play the single-player story."),
-        ("gbvsr", "grand_bruise") => ("Grand Bruise Legends", "You won't be able to play the avatar party mode."),
+        ("gbvsr", "grand_bruise") => ("Grand Bruise Legends", "You won't be able to play the avatar party mode. Online lobbies still work."),
+        ("gbvsr", "lobbies") => ("Online lobbies", "Only do this if you only play ranked and casual. Opening a lobby or Grand Bruise will crash the game."),
         ("gbvsr", "figure") => ("Digital Figure Studio", "You won't be able to use the figure display mode."),
         ("ggst", "tier_1") => ("Story mode", "Story scenes lose their art, voices and effects."),
         ("ggst", "tier_2") => ("Videos", "Cutscenes show a short black screen instead."),
@@ -56,8 +75,8 @@ pub fn wording(game_id: &str, opt: &SlimOption) -> Wording {
         ("sfv", "story") => ("Story and arcade scenes", "Character stories, A Shadow Falls and arcade mode lose their pictures and sound, and may not play."),
         ("sfv", "shop") => ("Shop previews", "The shop still opens, without voice samples and item pictures."),
         ("sfv", "gallery") => ("Gallery art and music", "Full-size gallery pictures won't show, and the gallery and credits go silent."),
-        ("sfv", "alt_costumes") => ("Alternate costumes", "Everyone keeps their default costume and its colors. Opponents in a removed costume show up in the default one."),
-        ("sfv", "other_stages") => ("Every stage except Training", "The other stages disappear from the stage select."),
+        ("sfv", "alt_costumes") => ("Alternate costumes", "Only do this if you play online through Polarity or Ember. Everyone shows up in their default costume and its colors."),
+        ("sfv", "other_stages") => ("Every stage except Training", "Only do this if you play online through Polarity or Ember. The other stages disappear from the stage select."),
         (_, "movies") => ("Story and opening videos", "They show a black screen instead."),
 
         // Story and gallery extras
@@ -77,10 +96,14 @@ pub fn wording(game_id: &str, opt: &SlimOption) -> Wording {
         ("samsho", "debug_pdbs") => ("Leftover developer files", "The game never uses these."),
 
         // Languages and voices
+        ("usf4", "unused_langs") => ("Unused menu languages", "English and Japanese stay. Leave this off if you play in another language."),
         ("samsho", "l10n") => ("Languages other than English", "Leave this off if you play in another language."),
         (_, "unused_langs") => ("Languages other than English", "Leave this off if you play in another language."),
         (_, "voice_eng" | "en_voices") => ("English battle voices", "Only pick this if you play with Japanese voices."),
         (_, "voice_jpn" | "jp_voices") => ("Japanese battle voices", "Only pick this if you play with English voices."),
+        ("ggst", "voice_kor") => ("Korean battle voices", "Leave this off if you play with Korean voices."),
+        ("kofxv", "djs_music") => ("DJ Station music", "Songs from older games go silent, also when picked for a match."),
+        ("kofxv", "gallery_audio") => ("Gallery recordings", "Recordings in the gallery go silent."),
         (_, "partner_navi") => ("Partner commentary", "Your partner's commentary clips go silent."),
 
         // Same files, less space
@@ -91,7 +114,8 @@ pub fn wording(game_id: &str, opt: &SlimOption) -> Wording {
 
         // Picture quality
         ("sfv", "mipdrop_chara_512") => ("Extra-low-detail fighters", "Goes further than lower-detail fighters. Rough in close-ups."),
-        ("tekken7", "textures_1024") => ("Lower-detail textures", "Fighters and stages look a little softer in close-ups."),
+        ("tekken8", "textures_512") => ("Extra-low-detail textures", "Goes further than lower-detail textures. Rough in close-ups."),
+        ("tekken7" | "tekken8", "textures_1024") => ("Lower-detail textures", "Fighters and stages look a little softer in close-ups."),
         (_, "mipdrop_textures") => ("Lower-detail textures", "Fighters and stages look softer, mostly on a 4K screen."),
         (_, "ui_optional") => ("Journal, glossary and help pictures", "Some menu pages will have blank pictures."),
         (_, "resize_ui") => ("Smaller menu pictures", "Menu art is stored at half size. Slightly softer on a 4K screen."),
@@ -100,17 +124,8 @@ pub fn wording(game_id: &str, opt: &SlimOption) -> Wording {
         (_, "mipdrop_chara") => ("Lower-detail fighters", "Characters look softer, mostly on a 4K screen."),
         (_, "optional_textures") => ("Highest-detail textures", "The game uses the next size down. Mostly noticeable on a 4K screen."),
 
-        _ => {
-            return Wording {
-                title: without_verb(&opt.label),
-                effect: opt.description.clone(),
-            }
-        }
-    };
-    Wording {
-        title: title.to_string(),
-        effect: effect.to_string(),
-    }
+        _ => return None,
+    })
 }
 
 /// "Remove Gallery Art" reads as "Gallery Art" next to a switch or in a list.
@@ -128,9 +143,58 @@ fn lowers_quality_of(opt_id: &str) -> Option<&'static str> {
         "resize_ui" | "resize_ui_bc1" => Some("menu pictures"),
         "mipdrop_stages" | "stages" => Some("stages"),
         "mipdrop_chara" | "mipdrop_chara_512" | "fighters" => Some("fighters"),
-        "mipdrop_textures" | "optional_textures" | "textures_1024" => Some("fighters and stages"),
+        "mipdrop_textures" | "optional_textures" | "textures_1024" | "textures_512" => Some("fighters and stages"),
         _ => None,
     }
+}
+
+/// Shrinking textures means reading and rewriting every one of them.
+pub fn takes_long(opt_id: &str) -> bool {
+    // These are separate files that only have to be removed.
+    opt_id != "optional_textures" && lowers_quality_of(opt_id).is_some()
+}
+
+/// Nothing goes missing, it only takes less space.
+pub fn shrinks(opt_id: &str) -> bool {
+    matches!(opt_id, "compact" | "compress_voices" | "music_smaller")
+        || lowers_quality_of(opt_id).is_some()
+}
+
+/// A change as a step in a list of things to do.
+pub fn step(game_id: &str, opt: &SlimOption) -> String {
+    match opt.id.as_str() {
+        "compact" => "Pack files tighter".to_string(),
+        "compress_voices" => "Store voices in less space".to_string(),
+        "music_smaller" => "Store music in less space".to_string(),
+        "textures_512" | "mipdrop_chara_512" => "Shrink textures further".to_string(),
+        "resize_ui_bc1" => "Shrink menu pictures further".to_string(),
+        "optional_textures" => "Remove the highest-detail textures".to_string(),
+        id => match lowers_quality_of(id) {
+            Some("menu pictures") => "Shrink menu pictures".to_string(),
+            Some(what) => format!("Shrink textures of {what}"),
+            None => {
+                let title = wording(game_id, opt).title;
+                let known = title != without_verb(&opt.label);
+                format!("Remove {}", if known { mid_sentence(&title) } else { title })
+            }
+        },
+    }
+}
+
+/// "Remove story videos" as "Removing story videos", for a step that is going on.
+pub fn ongoing(step: &str) -> String {
+    let (verb, rest) = step.split_once(' ').unwrap_or((step, ""));
+    let verb = match verb {
+        "Remove" => "Removing",
+        "Shrink" => "Shrinking",
+        "Pack" => "Packing",
+        "Store" => "Storing",
+        "Check" => "Checking",
+        "Put" => "Putting",
+        "Finish" => "Finishing",
+        _ => return step.to_string(),
+    };
+    format!("{verb} {rest}")
 }
 
 /// Names joined as "A, B and C".
@@ -143,9 +207,9 @@ pub fn join(names: &[String]) -> String {
 }
 
 /// Titles start with a capital; proper names keep it mid-sentence.
-fn mid_sentence(title: &str) -> String {
+pub fn mid_sentence(title: &str) -> String {
     let first = title.split(' ').next().unwrap_or("");
-    let proper = matches!(first, "English" | "Japanese" | "Arcade" | "Digital" | "Grand" | "World" | "Battle");
+    let proper = matches!(first, "English" | "Japanese" | "Korean" | "Arcade" | "Digital" | "Grand" | "World" | "Battle");
     let mut c = title.chars();
     match (c.next(), c.clone().next()) {
         (Some(a), Some(b)) if !proper && a.is_uppercase() && b.is_lowercase() => {
@@ -155,51 +219,14 @@ fn mid_sentence(title: &str) -> String {
     }
 }
 
-/// One or two sentences on what happens to a game.
-pub fn summary<'a>(game_id: &str, picked: impl Iterator<Item = &'a SlimOption>) -> String {
-    let (mut gone, mut softer) = (Vec::new(), Vec::<String>::new());
-    let (mut packed, mut voices, mut music) = (false, false, false);
-    for o in picked {
-        if o.id == "compact" {
-            packed = true;
-            continue;
-        }
-        if o.id == "compress_voices" {
-            voices = true;
-            continue;
-        }
-        if o.id == "music_smaller" {
-            music = true;
-            continue;
-        }
-        match lowers_quality_of(&o.id) {
-            Some(what) if softer.iter().any(|s| s == what) => {}
-            Some(what) => softer.push(what.to_string()),
-            None => {
-                let title = wording(game_id, o).title;
-                // Leave the worker's own wording alone; it may be a name.
-                let known = title != without_verb(&o.label);
-                gone.push(if known { mid_sentence(&title) } else { title });
-            }
-        }
+/// What an option is about when it only makes something smaller.
+pub fn shrunk(opt_id: &str) -> Option<&'static str> {
+    match opt_id {
+        "compact" => Some("other files (no loss)"),
+        "compress_voices" => Some("voice files"),
+        "music_smaller" => Some("music files"),
+        id => lowers_quality_of(id),
     }
-    let mut out = Vec::new();
-    if !gone.is_empty() {
-        out.push(format!("Removes {}.", join(&gone)));
-    }
-    if !softer.is_empty() {
-        out.push(format!("Lowers detail on {}.", join(&softer)));
-    }
-    if voices {
-        out.push("Stores battle voices in a smaller format.".to_string());
-    }
-    if music {
-        out.push("Stores music in less space.".to_string());
-    }
-    if packed {
-        out.push("Packs the remaining files tighter, with no change to the game.".to_string());
-    }
-    out.join(" ")
 }
 
 /// An option that only does something when another one is also picked.
