@@ -337,6 +337,8 @@ class GBVSRModule(PakBakMixin, GameModule):
     ) -> str:
         pak = self._pak_path(game_dir)
         require_space_for(pak)
+        if selected_ids & {"resize_ui", "resize_ui_bc1"}:
+            import texture2ddecoder  # noqa: F401  Better to fail here than to skip every picture later.
         tmp = pak.with_suffix(".pak.new")
         orig_bytes = pak.stat().st_size
         texconv = find_texconv()

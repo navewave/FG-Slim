@@ -149,7 +149,7 @@ You need Windows 10 or later, [Python 3](https://www.python.org/downloads/) and 
 
 ```powershell
 # Install what the game scripts use
-python -m pip install pycryptodome numpy pillow
+python -m pip install pycryptodome numpy pillow texture2ddecoder
 
 # Build the app and put it next to main.py
 cargo build --release --manifest-path gui-rs/Cargo.toml

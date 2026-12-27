@@ -12,6 +12,7 @@ made if a personal path (this PC's user folder or project folder) turns up in an
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import importlib.metadata
 import importlib.util
@@ -21,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Dict, Iterator, List, Tuple
@@ -33,10 +35,10 @@ from fg_slim.core import updates  # noqa: E402
 
 PRIVATE_KEY = Path.home() / ".fg-slim" / "update-key.pem"
 # The oldest app that can use the current game scripts. Raise it when the two change together.
-NEEDS_APP = "0.1.0"
+NEEDS_APP = "0.1.2"
 GUI = ROOT / "gui-rs"
 TARGET = "x86_64-pc-windows-msvc"
-PACKAGES = ("numpy", "pillow", "pycryptodome")
+PACKAGES = ("numpy", "pillow", "pycryptodome", "texture2ddecoder")
 TAG = f"python{sys.version_info.major}{sys.version_info.minor}"
 
 # Not used by the game scripts.
@@ -160,6 +162,8 @@ def add_python(b: Bundle) -> None:
         dist = importlib.metadata.distribution(package)
         for f in dist.files or []:
             name, path = f.as_posix(), Path(dist.locate_file(f))
+            if re.search(r"\.dist-info/licen[sc]e", name, re.I) and "/licenses/" not in name:
+                b.add(f"licenses/{package}/{path.name}", path.read_bytes())
             if ".dist-info/licenses/" in name:
                 b.add(f"licenses/{package}/{name.split('/licenses/', 1)[1]}", path.read_bytes())
             if name.startswith("..") or ".dist-info/" in name or SKIP_PACKAGE_FILES.search(name):
@@ -170,6 +174,29 @@ def add_python(b: Bundle) -> None:
                 folder, _, file = name.rpartition("/")
                 pyc = f"{folder}/__pycache__/{file[:-3]}.{sys.implementation.cache_tag}.pyc"
                 b.add(f"python/packages/{pyc}", compiled(data, name))
+
+
+def check_imports(b: Bundle) -> None:
+    """Every import in the scripts has to work with the Python that goes along, also the ones
+    inside functions, which would otherwise only fail in the middle of a trim."""
+    wanted = set()
+    for name, data in b.files.items():
+        if name == "main.py" or name.startswith("fg_slim/") and name.endswith(".py"):
+            for n in ast.walk(ast.parse(data)):
+                if isinstance(n, ast.Import):
+                    wanted |= {a.name for a in n.names}
+                elif isinstance(n, ast.ImportFrom) and not n.level:
+                    wanted.add(n.module or "")
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, data in b.files.items():
+            to = Path(tmp, name)
+            to.parent.mkdir(parents=True, exist_ok=True)
+            to.write_bytes(data)
+        test = "import importlib, sys\nfor m in sys.argv[1:]: importlib.import_module(m)"
+        done = subprocess.run([str(Path(tmp, "python", "python.exe")), "-c", test, *sorted(wanted)],
+                              cwd=tmp, capture_output=True, text=True)
+    if done.returncode:
+        raise SystemExit("Not built: the scripts need something that isn't included.\n" + done.stderr)
 
 
 def rust_licenses() -> str:
@@ -248,6 +275,7 @@ def main() -> None:
         b.add("FG-Slim.exe", build_app())
         b.files.update(pack.files)
         add_python(b)
+        check_imports(b)
         b.add("licenses/rust-packages.txt", rust_licenses().encode())
         b.add("READ ME.txt", READ_ME.format(version=version).replace("\n", "\r\n").encode())
         out = dist / f"FG-Slim-{version}.zip"
