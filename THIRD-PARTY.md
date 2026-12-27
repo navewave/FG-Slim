@@ -22,7 +22,13 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-## stub/libzstd.dll (Zstandard)
+## tools/libtexpack.so (ISPC Texture Compressor)
+
+Source: the `texpack` folder of https://github.com/navewave/FG-Slim, built with intel_tex_2 (https://github.com/Traverse-Research/intel-tex-rs-2) around https://github.com/GameTechDev/ISPCTextureCompressor
+
+Copyright 2016 Intel Corporation. Used under the MIT License, with the same terms as above.
+
+## stub/libzstd.dll and stub/libzstd.so (Zstandard)
 
 https://github.com/facebook/zstd
 

@@ -171,7 +171,7 @@ def shrink(c: Container, jobs: List[_Job], drop: int, min_dim: int,
     """
     oodle = OodleCodec()
     if not oodle.available:
-        raise RuntimeError("tools/unkraken.dll is missing, so textures can't be repacked.")
+        raise RuntimeError("A file in FG-Slim's tools folder is missing, so textures can't be repacked.")
     owners: Dict[int, int] = {}
     for i in range(c.count):
         for b in c.chunk_blocks(i):

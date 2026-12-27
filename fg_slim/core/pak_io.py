@@ -24,11 +24,14 @@ FNV64_OFFSET = 0xCBF29CE484222325
 FNV64_PRIME = 0x100000001B3
 
 
+_UNKRAKEN = "unkraken.dll" if sys.platform == "win32" else "libunkraken.so"
+
+
 def _find_unkraken() -> Optional[str]:
     here = Path(__file__).resolve().parent.parent.parent
     # Updated scripts are somewhere else than the app, which has one too.
     for folder in (here, Path(os.environ.get("FG_SLIM_HOME") or here)):
-        dll = folder / "tools" / "unkraken.dll"
+        dll = folder / "tools" / _UNKRAKEN
         if dll.is_file():
             return str(dll)
     return None
@@ -55,7 +58,7 @@ class OodleCodec:
     def decompress(self, src: bytes, uncomp_size: int) -> bytes:
         """Unpacks a block that Oodle packed."""
         if not self._unpack:
-            raise RuntimeError("tools/unkraken.dll is missing, so packed game files can't be read.")
+            raise RuntimeError(f"tools/{_UNKRAKEN} is missing, so packed game files can't be read.")
         dst = ctypes.create_string_buffer(uncomp_size)
         if self._unpack(src, len(src), dst, uncomp_size) != 1:
             raise RuntimeError("A packed game file is damaged and can't be read.")

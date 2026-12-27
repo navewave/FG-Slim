@@ -4,7 +4,7 @@ A release has a signed list, update.json, of the newest app and the newest scrip
 used unless the list was signed with our key and the download matches the list.
 
 New scripts go in a folder of their own next to the settings, so the ones that came with the
-app always stay as they were. A new app is only unpacked here. FG-Slim.exe puts it in place,
+app always stay as they were. A new app is only unpacked here. The program puts it in place,
 because this Python is one of the files that get replaced.
 """
 
@@ -15,11 +15,13 @@ import json
 import os
 import re
 import shutil
+import sys
+import tarfile
 import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, BinaryIO, Callable, Dict, Iterator, Optional, Tuple
 
 from fg_slim.core import scan_cache, update_key
 
@@ -27,8 +29,12 @@ REPO = "navewave/FG-Slim"
 RELEASES = f"https://github.com/{REPO}/releases"
 LIST = "update.json"
 SIGNED_FOR = b"FG-Slim update 1\n"
+WINDOWS = sys.platform == "win32"
+# The app for this system in the list. Copies from before there was one for Linux only know "app".
+OURS = "app" if WINDOWS else "app_linux"
+PROGRAM = ("FG-Slim.exe", "python/python.exe") if WINDOWS else ("FG-Slim", "python/bin/python3")
 # Far above what these really are; only there to stop at some point.
-MOST = {"app": 300_000_000, "scripts": 50_000_000}
+MOST = {"app": 300_000_000, "app_linux": 300_000_000, "scripts": 50_000_000}
 MOST_UNPACKED = 1_000_000_000
 
 Progress = Optional[Callable[[int, int], None]]
@@ -64,7 +70,10 @@ def read_list(raw: bytes) -> Dict[str, Dict[str, Any]]:
     key = eddsa.import_public_key(bytes.fromhex(update_key.PUBLIC))
     eddsa.new(key, "rfc8032").verify(SIGNED_FOR + body, bytes.fromhex(outer["signature"]))
     listed = json.loads(body)
-    return {name: _checked(name, listed[name]) for name in ("app", "scripts")}
+    found = {name: _checked(name, listed[name]) for name in ("app", "scripts")}
+    if "app_linux" in listed:
+        found["app_linux"] = _checked("app_linux", listed["app_linux"])
+    return found
 
 
 def fetch_list() -> Dict[str, Dict[str, Any]]:
@@ -106,21 +115,41 @@ def _download(name: str, entry: Dict[str, Any], to: Path, progress: Progress) ->
         raise RuntimeError("The download was damaged, so it wasn't used. Try again.")
 
 
-def _unpack(packed: Path, to: Path, below: str) -> None:
-    """Unpacks what is in the folder `below` of the zip. Its hash was already checked."""
-    with zipfile.ZipFile(packed) as z:
-        if sum(i.file_size for i in z.infolist()) > MOST_UNPACKED:
-            raise RuntimeError("The update is larger than it should be, so it wasn't used.")
-        for i in z.infolist():
-            parts = i.filename.split("/")
-            if i.is_dir():
+def _packed_files(packed: Path) -> Iterator[Tuple[str, int, bool, BinaryIO]]:
+    """The name, size, contents of every file in a zip or tar, and whether it is a program."""
+    if zipfile.is_zipfile(packed):
+        with zipfile.ZipFile(packed) as z:
+            for i in z.infolist():
+                if not i.is_dir():
+                    with z.open(i) as src:
+                        yield i.filename, i.file_size, False, src
+        return
+    with tarfile.open(packed) as t:
+        for m in t:
+            if m.isdir():
                 continue
-            if parts[0] != below or any(p in ("", ".", "..") or set(p) & set('\\:*?"<>|') for p in parts):
+            src = t.extractfile(m) if m.isreg() else None
+            if src is None:  # a link, which could point anywhere
                 raise RuntimeError("The update has a file that doesn't belong in it, so it wasn't used.")
-            target = to.joinpath(*parts[1:])
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with z.open(i) as src, open(target, "wb") as dst:
-                shutil.copyfileobj(src, dst)
+            yield m.name, m.size, bool(m.mode & 0o100), src
+
+
+def _unpack(packed: Path, to: Path, below: str) -> None:
+    """Unpacks what is in the folder `below` of the zip or tar. Its hash was already checked."""
+    total = 0
+    for name, size, runs, src in _packed_files(packed):
+        total += size
+        if total > MOST_UNPACKED:
+            raise RuntimeError("The update is larger than it should be, so it wasn't used.")
+        parts = name.split("/")
+        if parts[0] != below or any(p in ("", ".", "..") or set(p) & set('\\:*?"<>|') for p in parts):
+            raise RuntimeError("The update has a file that doesn't belong in it, so it wasn't used.")
+        target = to.joinpath(*parts[1:])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with open(target, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        if runs:
+            target.chmod(0o755)
 
 
 def packs_dir() -> Path:
@@ -166,8 +195,8 @@ def _tidy(home: Path, current: str) -> None:
 def check(app: str, scripts: str, get: bool) -> Dict[str, Any]:
     """What is newer than this. With `get`, newer scripts are fetched right away."""
     listed = fetch_list()
-    new = listed["app"]
-    newer = number(new["version"]) > number(app)
+    new = listed.get(OURS)
+    newer = new is not None and number(new["version"]) > number(app)
     return {
         "app": {"version": new["version"], "notes": new["notes"], "size": new["size"]} if newer else None,
         "scripts": get and get_scripts(listed["scripts"], app, scripts),
@@ -176,18 +205,18 @@ def check(app: str, scripts: str, get: bool) -> Dict[str, Any]:
 
 def get_app(app: str, folder: Path, progress: Progress) -> str:
     """Unpacks a newer app in `folder`/.update/new. Returns its version."""
-    entry = fetch_list()["app"]
-    if number(entry["version"]) <= number(app):
+    entry = fetch_list().get(OURS)
+    if entry is None or number(entry["version"]) <= number(app):
         raise RuntimeError("You already have the newest version.")
     work = folder / ".update"
-    packed, new = work / "app.zip", work / "new"
+    packed, new = work / "packed", work / "new"
     try:
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir()
         _download("app", entry, packed, progress)
         _unpack(packed, new, "FG-Slim")
         packed.unlink()
-        if not all((new / n).is_file() for n in ("FG-Slim.exe", "main.py", "python/python.exe")):
+        if not all((new / n).is_file() for n in ("main.py", *PROGRAM)):
             raise RuntimeError("The new version isn't complete, so it wasn't used.")
     except (OSError, RuntimeError) as exc:
         shutil.rmtree(work, ignore_errors=True)

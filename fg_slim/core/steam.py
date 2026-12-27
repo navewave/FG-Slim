@@ -10,20 +10,44 @@ import shutil
 import subprocess
 import sys
 import time
-import winreg
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Dict, Iterator, List, Optional, Tuple
 
+if sys.platform == "win32":
+    import winreg
+
 STEAM_VDF_CANDIDATES = (
     Path(r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf"),
     Path(r"C:\Program Files\Steam\steamapps\libraryfolders.vdf"),
     Path(r"C:\Games\Steam\steamapps\libraryfolders.vdf"),
+) if sys.platform == "win32" else ()
+
+# Below the home folder: Steam's own package, Debian's, Flatpak's and Snap's.
+_LINUX_STEAM = (
+    ".local/share/Steam",
+    ".steam/steam",
+    ".steam/root",
+    ".steam/debian-installation",
+    ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+    "snap/steam/common/.local/share/Steam",
 )
 
 
+def _linux_roots() -> List[Path]:
+    """Each Steam folder once; most of these are links to another one."""
+    found: List[Path] = []
+    for rel in _LINUX_STEAM:
+        p = (Path.home() / rel).resolve()
+        if p not in found and (p / "steamapps").is_dir():
+            found.append(p)
+    return found
+
+
 def _get_registry_steam_vdf() -> Optional[Path]:
+    if sys.platform != "win32":
+        return None
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
             val, _ = winreg.QueryValueEx(k, "SteamPath")
@@ -93,12 +117,16 @@ def get_steam_libraries() -> List[Path]:
     reg_vdf = _get_registry_steam_vdf()
     if reg_vdf and reg_vdf not in candidates:
         candidates.insert(0, reg_vdf)
+    if sys.platform != "win32":
+        candidates = [root / "steamapps" / "libraryfolders.vdf" for root in _linux_roots()]
     for vdf in candidates:
         if not vdf.is_file():
             continue
         txt = vdf.read_text(encoding="utf-8", errors="replace")
         for m in re.finditer(r'"path"\s+"([^"]+)"', txt):
             p = Path(m.group(1).replace("\\\\", "\\")) / "steamapps"
+            if sys.platform != "win32":
+                p = p.resolve()
             if p.is_dir() and p not in libs:
                 libs.append(p)
         if vdf.parent not in libs and vdf.parent.is_dir():
@@ -192,7 +220,9 @@ def file_size_on_disk(path: Path) -> int:
         low = _kernel32.GetCompressedFileSizeW(str(path), ctypes.byref(high))
         if low != 0xFFFFFFFF or ctypes.get_last_error() == 0:
             return (high.value << 32) | low
-    return path.stat().st_size
+        return path.stat().st_size
+    st = path.stat()
+    return min(st.st_size, st.st_blocks * 512)
 
 
 def dir_size_bytes(path: Path) -> int:
@@ -208,6 +238,8 @@ def dir_size_bytes(path: Path) -> int:
 
 
 def _steam_root_candidates() -> List[Path]:
+    if sys.platform != "win32":
+        return _linux_roots()
     roots: List[Path] = []
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
@@ -259,7 +291,7 @@ def find_steam_cover_image(app_id: str) -> Optional[Path]:
 def find_steam_icon_image(app_id: str) -> Optional[Path]:
     """Return the game's icon if available: the sharp one of its shortcut, else Steam's small one."""
     key = rf"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App {app_id}"
-    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY) if sys.platform == "win32" else ():
         try:
             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0, winreg.KEY_READ | view) as k:
                 icon = Path(winreg.QueryValueEx(k, "DisplayIcon")[0])
@@ -281,6 +313,9 @@ def find_steam_icon_image(app_id: str) -> Optional[Path]:
 
 def _open_in_steam(action: str, app_id: str) -> None:
     """At normal priority: Steam may start from this, and must not take over FG-Slim's lower one."""
+    if sys.platform != "win32":
+        _start_steam(f"steam://{action}/{app_id}")
+        return
     flags = getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     subprocess.Popen(["cmd", "/c", "start", "", f"steam://{action}/{app_id}"], creationflags=flags)
 
@@ -306,6 +341,39 @@ def _count_unescaped_quotes(s: str) -> int:
         elif ch == '"':
             count += 1
     return count
+
+
+def _steam_command() -> List[str]:
+    """What starts Steam on Linux, or an empty list."""
+    if steam := shutil.which("steam"):
+        return [steam]
+    if ".var/app/com.valvesoftware.Steam" in "".join(map(str, _linux_roots())) and shutil.which("flatpak"):
+        return ["flatpak", "run", "com.valvesoftware.Steam"]
+    return []
+
+
+def _start_steam(*args: str) -> None:
+    command = _steam_command()
+    if not command:
+        raise OSError("Steam couldn't be found. Open it yourself first.")
+    quiet = subprocess.DEVNULL
+    subprocess.Popen([*command, *args], stdin=quiet, stdout=quiet, stderr=quiet, start_new_session=True)
+
+
+def require_closed(game_dir: Path) -> None:
+    """Windows itself refuses changes to files that are in use. Linux doesn't, so this looks first."""
+    if sys.platform == "win32":
+        return
+    inside = os.path.realpath(game_dir) + os.sep
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            for f in os.listdir(proc / "fd"):
+                if os.readlink(proc / "fd" / f).startswith(inside):
+                    raise RuntimeError("The game is open, or Steam is updating it. Wait until it's closed, then try again.")
+        except OSError:
+            continue  # another user's program, or one that just closed
 
 
 def find_steam_exe() -> Optional[Path]:
@@ -455,6 +523,12 @@ def has_steam_launch_option(app_id: str, flag: str) -> bool:
 
 def _is_steam_running() -> bool:
     if sys.platform != "win32":
+        for comm in Path("/proc").glob("[0-9]*/comm"):
+            try:
+                if comm.read_text().strip() == "steam":
+                    return True
+            except OSError:
+                continue
         return False
     kwargs = {}
     if hasattr(subprocess, "CREATE_NO_WINDOW"):
@@ -487,22 +561,31 @@ def apply_steam_launch_option(app_id: str, flag: str, restart_steam: bool = True
         return f"Steam launch option '{flag}' is already configured."
 
     was_running = _is_steam_running()
-    steam_exe = find_steam_exe()
+    if was_running and sys.platform != "win32" and (os.environ.get("SteamGameId") or os.environ.get("GAMESCOPE_WAYLAND_DISPLAY")):
+        # Closing Steam would close FG-Slim along with it.
+        raise RuntimeError(
+            f"Steam has to close for this, and FG-Slim was opened from Steam. Open FG-Slim in Desktop "
+            f"Mode, or add {flag} yourself in the game's Properties in Steam, under Launch Options."
+        )
+    steam_exe = find_steam_exe() if sys.platform == "win32" else next(map(Path, _steam_command()), None)
     if was_running:
         if not steam_exe:
-            raise RuntimeError("Steam is running but steam.exe could not be located.")
+            raise RuntimeError("Steam is open but couldn't be closed. Close it yourself and try again.")
         kwargs = {}
         if hasattr(subprocess, "CREATE_NO_WINDOW"):
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-        subprocess.Popen([str(steam_exe), "-shutdown"], **kwargs)
-        deadline = time.monotonic() + 15.0
+        if sys.platform == "win32":
+            subprocess.Popen([str(steam_exe), "-shutdown"], **kwargs)
+        else:
+            _start_steam("-shutdown")
+        deadline = time.monotonic() + (15.0 if sys.platform == "win32" else 40.0)
         while time.monotonic() < deadline:
             if not _is_steam_running():
                 break
             time.sleep(0.5)
         else:
             raise RuntimeError(
-                "Steam did not exit within 15s. Please close Steam manually and try again."
+                "Steam didn't close in time. Close it yourself and try again."
             )
 
     patched_count = 0
@@ -526,7 +609,10 @@ def apply_steam_launch_option(app_id: str, flag: str, restart_steam: bool = True
         if hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP"):
             flags |= subprocess.CREATE_NEW_PROCESS_GROUP
         flags |= getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0)
-        subprocess.Popen([str(steam_exe)], creationflags=flags)
+        if sys.platform == "win32":
+            subprocess.Popen([str(steam_exe)], creationflags=flags)
+        else:
+            _start_steam()
         return f"Added '{flag}' to Steam Launch Options ({patched_count} config) and restarted Steam."
 
     return f"Added '{flag}' to Steam Launch Options ({patched_count} config)."

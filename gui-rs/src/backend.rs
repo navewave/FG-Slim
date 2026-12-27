@@ -197,9 +197,17 @@ pub enum BackendMsg {
     Installed(Option<Result<(), String>>),
 }
 
+/// Where the settings and everything remembered are. The same folder as in scan_cache.py.
+pub fn data_dir() -> Option<PathBuf> {
+    let set = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let base = set("LOCALAPPDATA")
+        .or_else(|| set("XDG_DATA_HOME"))
+        .or_else(|| set("HOME").map(|h| h.join(".local/share")))?;
+    Some(base.join("FG-Slim"))
+}
+
 fn data_file(name: &str) -> Option<String> {
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    std::fs::read_to_string(PathBuf::from(dir).join("FG-Slim").join(name)).ok()
+    std::fs::read_to_string(data_dir()?.join(name)).ok()
 }
 
 fn settings() -> serde_json::Value {
@@ -226,8 +234,7 @@ pub fn auto_update() -> bool {
 
 /// Failing to save only means the choice is forgotten next time.
 pub fn save_choice(name: &str, on: bool) {
-    let Some(dir) = std::env::var_os("LOCALAPPDATA") else { return };
-    let dir = PathBuf::from(dir).join("FG-Slim");
+    let Some(dir) = data_dir() else { return };
     let mut all = settings();
     all[name] = on.into();
     let _ = std::fs::create_dir_all(&dir);
@@ -311,7 +318,7 @@ pub fn can_update() -> bool {
 pub fn spawn_tidy() {
     if let (Some(home), Ok(exe)) = (home(), std::env::current_exe()) {
         // An unfinished update has to be undone before the worker is needed.
-        if home.join(".update/new/FG-Slim.exe").exists() {
+        if home.join(".update/new").join(update::EXE).exists() {
             update::tidy(&home, &exe);
         } else {
             thread::spawn(move || update::tidy(&home, &exe));
@@ -410,8 +417,9 @@ fn find_worker_cmd() -> Result<(String, Vec<String>, PathBuf), String> {
         let script = cand_dir.join("main.py");
         if script.is_file() {
             // The ready-to-use zip brings its own Python; a build from source uses the installed one.
-            let own = cand_dir.join("python").join("python.exe");
-            let python = if own.is_file() { own.to_string_lossy().into_owned() } else { "python".into() };
+            let own = cand_dir.join(update::PYTHON);
+            let installed = if cfg!(windows) { "python" } else { "python3" };
+            let python = if own.is_file() { own.to_string_lossy().into_owned() } else { installed.into() };
             return Ok((
                 python,
                 vec![script.to_string_lossy().into_owned()],
@@ -425,6 +433,26 @@ fn find_worker_cmd() -> Result<(String, Vec<String>, PathBuf), String> {
         .to_string())
 }
 
+/// Steam makes everything opened from it load Steam's own libraries, which other programs
+/// complain about or don't start with.
+fn leave_steam(cmd: &mut Command) {
+    if cfg!(not(windows)) {
+        cmd.env_remove("LD_PRELOAD").env_remove("LD_LIBRARY_PATH");
+        // Only FG-Slim's own Python and packages, whatever else is set up.
+        cmd.env_remove("PYTHONHOME").env_remove("PYTHONPATH").env("PYTHONNOUSERSITE", "1");
+    }
+}
+
+/// Opens a folder, a web page or something in Steam.
+pub fn open(what: &str) {
+    let mut cmd = Command::new(if cfg!(windows) { "explorer" } else { "xdg-open" });
+    leave_steam(&mut cmd);
+    if let Ok(mut c) = cmd.arg(what).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        // Whoever starts a program on Linux has to notice when it ends.
+        thread::spawn(move || c.wait());
+    }
+}
+
 fn make_command(extra_args: &[String]) -> Result<Command, String> {
     let (prog, mut base_args, cwd) = find_worker_cmd()?;
     let pack = update::pack(&cwd);
@@ -433,6 +461,7 @@ fn make_command(extra_args: &[String]) -> Result<Command, String> {
     }
     base_args.extend(extra_args.iter().cloned());
     let mut cmd = Command::new(prog);
+    leave_steam(&mut cmd);
     if pack.is_some() {
         cmd.env("FG_SLIM_HOME", &cwd);
     }

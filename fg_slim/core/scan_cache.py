@@ -18,7 +18,8 @@ from fg_slim.core.base import BACKUP_DIR, GameModule, ScanResult, SlimOption
 
 
 def data_dir() -> Path:
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "FG-Slim"
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+    return Path(base) / "FG-Slim"
 
 
 def read(name: str) -> Any:

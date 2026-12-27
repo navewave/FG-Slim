@@ -6,6 +6,8 @@ mod friendly;
 mod games;
 mod icon;
 mod job;
+#[cfg(not(windows))]
+mod menu_linux;
 mod nav;
 mod pace;
 mod pad;
@@ -362,6 +364,8 @@ pub struct FgSlimApp {
     pad: Receiver<Btn>,
     focused: Arc<AtomicBool>,
     started: bool,
+    /// Opened to fill a small screen. Only once, so it can be made smaller again.
+    maximized: bool,
     quitting: bool,
     #[cfg(feature = "shots")]
     shots: shots::Shots,
@@ -423,6 +427,7 @@ impl FgSlimApp {
             pad: pad::listen(cc.egui_ctx.clone(), focused.clone()),
             focused,
             started: false,
+            maximized: false,
             quitting: false,
             #[cfg(feature = "shots")]
             shots: shots::Shots::load(),
@@ -668,7 +673,7 @@ impl FgSlimApp {
                 }
             }
             Act::Open(what) => {
-                let _ = std::process::Command::new("explorer").arg(what).spawn();
+                backend::open(&what);
             }
             Act::Quit => {
                 self.quitting = true;
@@ -827,12 +832,20 @@ impl eframe::App for FgSlimApp {
         if !self.started {
             self.started = true;
             spawn_tidy();
+            #[cfg(not(windows))]
+            if let (true, Ok(exe)) = (self.can_update, std::env::current_exe()) {
+                menu_linux::add(&exe);
+            }
             self.scan(ctx);
         }
         #[cfg(feature = "shots")]
         self.next_shot(ctx);
         // A screen this small is most likely held in the hands.
         let small = ctx.input(|i| i.viewport().monitor_size).is_some_and(|m| m.x > 0.0 && m.x <= 1290.0 && m.y <= 810.0);
+        if small && !std::mem::replace(&mut self.maximized, true) {
+            // The window would otherwise be a little larger than what the taskbar leaves free.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
         theme::set_handheld(small || cfg!(feature = "shots") && std::env::var_os("FG_HANDHELD").is_some());
         self.poll(ctx);
 
@@ -873,6 +886,7 @@ fn app_icon() -> egui::IconData {
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_app_id("fg-slim")
             .with_inner_size([1360.0, 860.0])
             .with_min_inner_size([1040.0, 640.0])
             .with_icon(Arc::new(app_icon()))

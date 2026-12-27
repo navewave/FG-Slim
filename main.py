@@ -27,6 +27,7 @@ from fg_slim.core.steam import (
     find_steam_icon_image,
     has_steam_launch_option,
     remove_library,
+    require_closed,
     verify_in_steam,
 )
 from fg_slim.games import ALL_MODULES
@@ -312,6 +313,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.restore:
         try:
+            require_closed(gdir)
             copies.require_reachable(gdir)
             copies.drop_unfinished(gdir)
             summary = history.undo(mod, gdir, _pcb)
@@ -389,6 +391,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             selected = {o.id for o in scan.options if o.default}
 
         try:
+            require_closed(gdir)
             if args.no_backup:
                 copies.require_reachable(gdir)
             else:
@@ -430,4 +433,6 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()  # some games are trimmed in several processes
+    if sys.platform != "win32":
+        multiprocessing.set_start_method("spawn")  # what Windows does; copying a process with threads can hang
     sys.exit(main())

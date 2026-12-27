@@ -9,3 +9,4 @@ __pycache__/
 oo2core_*.dll
 /dist/
 /unkraken/target/
+/texpack/target/

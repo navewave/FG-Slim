@@ -32,6 +32,11 @@ class ScanResult:
 ProgressCb = Optional[Callable[[int, int, str], None]]
 
 
+def is_link(folder: Path) -> bool:
+    """Whether a backup folder is really somewhere else: a junction on Windows, a symlink on Linux."""
+    return os.path.isjunction(folder) or os.path.islink(folder)
+
+
 def files_below(top: Path) -> Dict[Path, int]:
     """Every file below a folder with its size. Much faster than asking for each one."""
     out: Dict[Path, int] = {}
@@ -108,7 +113,7 @@ class PakBakMixin:
     def _bak_path(self, game_dir: Path) -> Path:
         pak = self._pak_path(game_dir)
         beside, bdir = pak.with_suffix(".pak.bak"), game_dir / BACKUP_DIR
-        if beside.is_file() or not os.path.isjunction(bdir):
+        if beside.is_file() or not is_link(bdir):
             return beside
         return bdir / pak.relative_to(game_dir)
 

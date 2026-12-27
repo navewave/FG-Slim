@@ -1,9 +1,10 @@
-"""Zstandard compression through the bundled stub/libzstd.dll."""
+"""Zstandard compression through the bundled stub/libzstd.dll, or libzstd.so on Linux."""
 
 from __future__ import annotations
 
 import ctypes
 import struct
+import sys
 from functools import lru_cache
 
 from fg_slim.core.movie_ops import _find_stub
@@ -11,9 +12,10 @@ from fg_slim.core.movie_ops import _find_stub
 
 @lru_cache(maxsize=1)
 def _lib():
-    p = _find_stub("libzstd.dll")
+    name = "libzstd.dll" if sys.platform == "win32" else "libzstd.so"
+    p = _find_stub(name)
     if not p:
-        raise RuntimeError("stub/libzstd.dll is missing")
+        raise RuntimeError(f"stub/{name} is missing")
     z = ctypes.CDLL(str(p))
     size, ptr = ctypes.c_size_t, ctypes.c_void_p
     z.ZSTD_compressBound.restype = z.ZSTD_compress.restype = z.ZSTD_decompress.restype = size

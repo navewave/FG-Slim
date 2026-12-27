@@ -33,7 +33,7 @@ def _find_usf4_targets(game_dir: Path) -> Dict[str, List[Path]]:
     }
     for root, dirs, files in os.walk(game_dir):
         dirs[:] = [d for d in dirs if d != BACKUP_DIR]
-        rel = str(Path(root).relative_to(game_dir)).lower() + "\\"
+        rel = str(Path(root).relative_to(game_dir)).lower().replace("/", "\\") + "\\"
         other_language = not OTHER_LANGUAGES.isdisjoint(rel.split("\\"))
         for name in files:
             p = Path(root) / name
@@ -48,7 +48,7 @@ def _find_usf4_targets(game_dir: Path) -> Dict[str, List[Path]]:
                     opening = "\\opening\\" in rel or "\\credit\\" in rel or "nvidia" in pl
                     targets["movies_opening" if opening else "movies_story"].append(p)
             elif ext == ".csb" and pl.startswith("bgm_"):
-                if not compact.is_compressed(p):  # a silent one always is
+                if not silence.is_done(p):
                     targets["music_off"].append(p)
             elif ext in (".csb", ".wma") and ("sound" in rel or "voice" in rel):
                 if pl.endswith(("_e.csb", "_e.wma")) or "_eng." in pl:
@@ -80,7 +80,7 @@ class USF4Module(GameModule):
             ("voice_eng", "Remove English Battle Voices", "Remove *_E.csb voice files", False, False),
             ("voice_jpn", "Remove Japanese Battle Voices", "Remove *_J.csb voice files", False, True),
         ]
-        if compact.supported():
+        if silence.zeros_supported():
             meta.append(("music_off", "Remove Music", "Every BGM_*.csb song plays as silence", False, True))
         for oid, label, desc, default, aggressive in meta:
             files = t[oid]
@@ -123,7 +123,7 @@ class USF4Module(GameModule):
             if progress_cb and (idx % 10 == 0 or idx == len(work)):
                 progress_cb(idx, len(work), p.name)
 
-        if "music_off" in selected_ids and compact.supported():
+        if "music_off" in selected_ids and silence.zeros_supported():
             steps.begin(["music_off"], progress_cb)
             for idx, p in enumerate(t["music_off"], 1):
                 silence.shrink_file(p, silence.adx(p.read_bytes()), bdir / p.relative_to(game_dir) if keep_backup else None)

@@ -13,7 +13,9 @@ use std::time::Duration;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const PAGE: &str = "https://github.com/navewave/FG-Slim/releases";
 
-const EXE: &str = "FG-Slim.exe";
+pub const EXE: &str = if cfg!(windows) { "FG-Slim.exe" } else { "FG-Slim" };
+/// The Python that comes along.
+pub const PYTHON: &str = if cfg!(windows) { "python/python.exe" } else { "python/bin/python3" };
 /// In a pack of scripts that didn't work, so it isn't used again.
 const BAD: &str = "bad";
 
@@ -31,11 +33,11 @@ pub fn number(version: &str) -> [u64; 3] {
 
 /// A copy from the ready-to-use zip. One built from source is updated with git instead.
 pub fn own_install(home: &Path) -> bool {
-    home.join("python").join("python.exe").is_file() && !home.join(".git").exists()
+    home.join(PYTHON).is_file() && !home.join(".git").exists()
 }
 
 fn packs() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("FG-Slim").join("scripts"))
+    Some(crate::backend::data_dir()?.join("scripts"))
 }
 
 /// The version that came with the program.
@@ -206,7 +208,7 @@ mod tests {
     fn copy(name: &str) -> (PathBuf, PathBuf) {
         let home = std::env::temp_dir().join(format!("fg-slim-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
-        let files = ["main.py", "fg_slim/a.py", "tools/texconv.exe", "python/python.exe"];
+        let files = ["main.py", "fg_slim/a.py", "tools/texconv.exe", PYTHON];
         fill(&home, &files.map(|f| (f, "old")));
         fill(&home, &[("Mine.exe", "old"), ("fg_slim/gone.py", "old"), ("tools/own.dll", "mine"), ("notes.txt", "mine")]);
         let new = home.join(".update/new");
@@ -220,7 +222,7 @@ mod tests {
     fn replaces_the_program_and_keeps_what_is_yours() {
         let (home, exe) = copy("replace");
         install(&home, &exe).unwrap();
-        for f in ["Mine.exe", "main.py", "fg_slim/a.py", "python/python.exe", "stub/x", "tools/texconv.exe"] {
+        for f in ["Mine.exe", "main.py", "fg_slim/a.py", PYTHON, "stub/x", "tools/texconv.exe"] {
             assert_eq!(read(home.join(f)), "new", "{f}");
         }
         assert!(!home.join("fg_slim/gone.py").exists() && !home.join(EXE).exists());
@@ -241,7 +243,7 @@ mod tests {
         fs::rename(work.join("new/fg_slim"), home.join("fg_slim")).unwrap();
         fs::rename(home.join("main.py"), work.join("old/main.py")).unwrap();
         tidy(&home, &exe);
-        for f in ["Mine.exe", "main.py", "fg_slim/a.py", "fg_slim/gone.py", "python/python.exe"] {
+        for f in ["Mine.exe", "main.py", "fg_slim/a.py", "fg_slim/gone.py", PYTHON] {
             assert_eq!(read(home.join(f)), "old", "{f}");
         }
         assert!(!work.exists());

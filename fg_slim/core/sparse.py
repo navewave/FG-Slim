@@ -1,4 +1,4 @@
-"""Freeing parts of a large archive in place (NTFS sparse files), with undo.
+"""Freeing parts of a large archive in place (sparse files), with undo.
 
 The archive keeps its size and layout; the freed parts read back as zeros and use no space.
 """
@@ -6,6 +6,7 @@ The archive keeps its size and layout; the freed parts read back as zeros and us
 from __future__ import annotations
 
 import ctypes
+import errno
 import os
 import re
 import shutil
@@ -28,6 +29,7 @@ _FSCTL_SET_ZERO_DATA = 0x000980C8
 _FSCTL_QUERY_ALLOCATED_RANGES = 0x000940CF
 _ERROR_MORE_DATA = 234
 _ERROR_NOT_SAME_DEVICE = 17
+_KEEP_SIZE_PUNCH_HOLE = 1 | 2  # for fallocate
 _BACKUP_NAME = re.compile(r"^(?P<target>.+?\.(?:pak|bin|ucas))(?:\.\w+)?\.ranges(?P<n>\d*)$")
 
 
@@ -90,7 +92,7 @@ def move_file(src: Path, dst: Path) -> None:
             _watch.add(size, dst.name)
         return
     except OSError as exc:
-        if getattr(exc, "winerror", None) != _ERROR_NOT_SAME_DEVICE:
+        if getattr(exc, "winerror", None) != _ERROR_NOT_SAME_DEVICE and exc.errno != errno.EXDEV:
             raise
     tmp = dst.with_name(dst.name + ".tmp")
     try:
@@ -141,12 +143,39 @@ def _ioctl(f: BinaryIO, code: int, data: bytes = b"", out_size: int = 0) -> Tupl
     return (out.raw[: ret.value] if out else b""), more
 
 
+def _free(f: BinaryIO, start: int, end: int) -> None:
+    """Gives this part back to the drive. It reads as zeros from then on."""
+    if start >= end:
+        return
+    if sys.platform == "win32":
+        _ioctl(f, _FSCTL_SET_ZERO_DATA, struct.pack("<qq", start, end))
+        return
+    f.flush()
+    fallocate = ctypes.CDLL(None, use_errno=True).fallocate
+    fallocate.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int64, ctypes.c_int64]
+    while fallocate(f.fileno(), _KEEP_SIZE_PUNCH_HOLE, start, end - start):
+        code = ctypes.get_errno()
+        if code == errno.EOPNOTSUPP:
+            raise RuntimeError("The drive this game is on can't free parts of a file. Move the game to another drive.")
+        if code != errno.EINTR:
+            raise OSError(code, os.strerror(code))
+
+
 def allocated_ranges(path: Path) -> List[Range]:
     """The parts of a file that take up disk space."""
     size = path.stat().st_size
     found: List[Range] = []
     pos = 0
     with open(path, "rb") as f:
+        while sys.platform != "win32" and pos < size:
+            try:
+                start = os.lseek(f.fileno(), pos, os.SEEK_DATA)
+            except OSError as exc:
+                if exc.errno != errno.ENXIO:  # nothing but freed parts from here on
+                    raise
+                return found
+            pos = os.lseek(f.fileno(), start, os.SEEK_HOLE)
+            found.append((start, pos))
         while pos < size:
             raw, more = _ioctl(
                 f, _FSCTL_QUERY_ALLOCATED_RANGES, struct.pack("<qq", pos, size - pos), 64 * 1024
@@ -193,7 +222,34 @@ def total(ranges: List[Range]) -> int:
 
 
 def set_sparse(f: BinaryIO) -> None:
-    _ioctl(f, _FSCTL_SET_SPARSE)
+    """Windows has to be told that a file may have freed parts."""
+    if sys.platform == "win32":
+        _ioctl(f, _FSCTL_SET_SPARSE)
+
+
+def free_zeros(path: Path, ranges: Optional[List[Range]] = None) -> None:
+    """Frees the parts of a file, or of `ranges` in it, that only have zeros in them."""
+    step = 4096
+    zeros = bytes(step)
+    with open(path, "r+b") as f:
+        set_sparse(f)
+        for start, end in merge_ranges(ranges or [(0, path.stat().st_size)]):
+            pos, since = -(-start // step) * step, None
+            f.seek(pos)
+            while pos + step <= end:
+                chunk = f.read(min(_CHUNK, (end - pos) // step * step))
+                if not chunk:
+                    break
+                at = f.tell()
+                for i in range(0, len(chunk) - step + 1, step):
+                    if chunk.startswith(zeros, i):
+                        since = pos + i if since is None else since
+                    elif since is not None:
+                        _free(f, since, pos + i)
+                        since = None
+                pos = at
+            if since is not None:
+                _free(f, since, pos // step * step)
 
 
 def copy_keeping_holes(src: BinaryIO, dst: BinaryIO, length: int) -> None:
@@ -265,7 +321,7 @@ def punch(path: Path, ranges: List[Range], backup: Optional[Path]) -> int:
     with open(path, "r+b") as f:
         set_sparse(f)
         for s, e in todo:
-            _ioctl(f, _FSCTL_SET_ZERO_DATA, struct.pack("<qq", s, e))
+            _free(f, s, e)
     if packed:
         compact.compress(path)
     return total(todo)
@@ -328,7 +384,7 @@ def overwrite(path: Path, ranges: List[Range], make, backup: Optional[Path], pro
             f.write(head)
             f.flush()
             if s + len(head) < e - len(tail):
-                _ioctl(f, _FSCTL_SET_ZERO_DATA, struct.pack("<qq", s + len(head), e - len(tail)))
+                _free(f, s + len(head), e - len(tail))
             f.seek(e - len(tail))
             f.write(tail)
             changed += 1

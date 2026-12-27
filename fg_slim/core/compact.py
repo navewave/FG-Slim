@@ -35,6 +35,8 @@ def supported() -> bool:
 
 
 def is_compressed(path: Path) -> bool:
+    if sys.platform != "win32":
+        return False
     try:
         with open(path, "rb") as f:
             _ioctl(f, _FSCTL_GET_EXTERNAL_BACKING, out_size=64)

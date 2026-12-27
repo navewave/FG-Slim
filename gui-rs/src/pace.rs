@@ -164,7 +164,7 @@ pub struct Times(HashMap<String, (f64, u64)>);
 
 impl Times {
     fn path() -> Option<PathBuf> {
-        Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("FG-Slim").join("times.json"))
+        Some(crate::backend::data_dir()?.join("times.json"))
     }
 
     pub fn load() -> Self {

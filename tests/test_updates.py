@@ -1,6 +1,8 @@
 import hashlib
 import io
 import json
+import os
+import tarfile
 import tempfile
 import unittest
 import urllib.error
@@ -22,8 +24,23 @@ def packed(below, files):
     return out.getvalue()
 
 
+def tarred(below, files, link=""):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as t:
+        for name, text in files.items():
+            info = tarfile.TarInfo(f"{below}/{name}")
+            info.size, info.mode = len(text), 0o755 if name == "FG-Slim" else 0o644
+            t.addfile(info, io.BytesIO(text.encode()))
+        if link:
+            info = tarfile.TarInfo(f"{below}/x")
+            info.type, info.linkname = tarfile.SYMTYPE, link
+            t.addfile(info)
+    return out.getvalue()
+
+
 SCRIPTS = {"main.py": "new", "fg_slim/__init__.py": "new"}
 APP = {"FG-Slim.exe": "new", "main.py": "new", "python/python.exe": "new", "tools/texconv.exe": "new"}
+APP_LINUX = {"FG-Slim": "new", "main.py": "new", "python/bin/python3": "new"}
 
 
 class UpdateTest(unittest.TestCase):
@@ -38,6 +55,9 @@ class UpdateTest(unittest.TestCase):
             ("fg_slim.core.scan_cache.data_dir", lambda: self.root / "data"),
             ("fg_slim.core.update_key.PUBLIC", public),
             ("fg_slim.core.updates._open", self.open),
+            # The tests about Linux set these themselves.
+            ("fg_slim.core.updates.OURS", "app"),
+            ("fg_slim.core.updates.PROGRAM", ("FG-Slim.exe", "python/python.exe")),
         ):
             patch = mock.patch(target, value)
             patch.start()
@@ -49,14 +69,16 @@ class UpdateTest(unittest.TestCase):
             raise urllib.error.HTTPError(url, 404, "", None, None)
         return io.BytesIO(self.web[url])
 
-    def release(self, app="0.2.0", scripts="0.1.5", app_zip=None, scripts_zip=None, **more):
+    def release(self, app="0.2.0", scripts="0.1.5", app_zip=None, scripts_zip=None, linux=None, **more):
         app_zip = app_zip or packed("FG-Slim", APP)
         scripts_zip = scripts_zip or packed("scripts", SCRIPTS)
         entry = lambda v, file, data: {
             "version": v, "tag": f"v{app}", "file": file, "size": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
         }
+        extra = {"app_linux": {**entry(app, "app.tar.gz", linux), "notes": ""}} if linux else {}
         body = json.dumps({
+            **extra,
             "app": {**entry(app, "app.zip", app_zip), "notes": "Better"},
             "scripts": {**entry(scripts, "s.zip", scripts_zip), "needs_app": "0.1.0", **more},
         })
@@ -66,6 +88,7 @@ class UpdateTest(unittest.TestCase):
             f"{updates.RELEASES}/latest/download/update.json": json.dumps(self.listed).encode(),
             f"{updates.RELEASES}/download/v{app}/app.zip": app_zip,
             f"{updates.RELEASES}/download/v{app}/s.zip": scripts_zip,
+            f"{updates.RELEASES}/download/v{app}/app.tar.gz": linux,
         }
 
     def pack(self, version="0.1.5"):
@@ -147,6 +170,28 @@ class UpdateTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "complete"):
             updates.get_app("0.1.0", here, None)
         self.assertFalse((here / ".update").exists())
+
+    @mock.patch("fg_slim.core.updates.OURS", "app_linux")
+    @mock.patch("fg_slim.core.updates.PROGRAM", ("FG-Slim", "python/bin/python3"))
+    def test_linux_gets_its_own_app(self):
+        here = self.root / "app"
+        here.mkdir()
+        # A release without one is not an update.
+        self.assertIsNone(updates.check("0.1.0", "0.1.0", False)["app"])
+        with self.assertRaisesRegex(RuntimeError, "newest"):
+            updates.get_app("0.1.0", here, None)
+        self.release(linux=tarred("FG-Slim", APP_LINUX))
+        self.assertEqual(updates.check("0.1.0", "0.1.0", False)["app"]["version"], "0.2.0")
+        self.assertEqual(updates.get_app("0.1.0", here, None), "0.2.0")
+        self.assertEqual((here / ".update/new/python/bin/python3").read_text(), "new")
+        if os.name == "posix":
+            self.assertTrue(os.access(here / ".update/new/FG-Slim", os.X_OK))
+            self.assertFalse(os.access(here / ".update/new/main.py", os.X_OK))
+        for bad in (tarred("FG-Slim", APP_LINUX, link="/etc/passwd"), tarred("FG-Slim", {"../x": "x"})):
+            self.release(linux=bad)
+            with self.assertRaisesRegex(RuntimeError, "belong"):
+                updates.get_app("0.1.0", here, None)
+            self.assertEqual([p.name for p in here.iterdir()], [])
 
 
 if __name__ == "__main__":

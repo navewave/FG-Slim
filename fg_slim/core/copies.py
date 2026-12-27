@@ -1,7 +1,7 @@
 """Where safety copies are kept.
 
 By default a game's copy is in a folder inside the game. If the player picked another place,
-that folder is a link (an NTFS junction) to `<place>/FG-Slim safety copies/<game>`, so
+that folder is a link (on Windows an NTFS junction) to `<place>/FG-Slim safety copies/<game>`, so
 everything else finds the copy where it always was. Copies made earlier are not moved.
 """
 
@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import ctypes
 import os
+import sys
 from pathlib import Path
 from typing import Optional
 
 from fg_slim.core import scan_cache
-from fg_slim.core.base import BACKUP_DIR, GameModule
+from fg_slim.core.base import BACKUP_DIR, GameModule, is_link
 
 _SETTINGS = "settings.json"
 _KEY = "copy_folder"
@@ -46,14 +47,8 @@ def _check_usable(path: Path) -> None:
         raise RuntimeError("That folder doesn't exist.")
     if "steamapps" in (part.lower() for part in path.resolve().parts):
         raise RuntimeError("Pick a folder outside your Steam library, so Steam can't delete it.")
-    root = path.resolve().anchor
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    if k32.GetDriveTypeW(ctypes.c_wchar_p(root)) not in (_DRIVE_FIXED, _DRIVE_REMOVABLE):
-        raise RuntimeError("Pick a folder on a drive in this PC. Network folders don't work.")
-    kind = ctypes.create_unicode_buffer(64)
-    ok = k32.GetVolumeInformationW(ctypes.c_wchar_p(root), None, 0, None, None, None, kind, 64)
-    if not ok or kind.value != "NTFS":
-        raise RuntimeError("That drive isn't formatted as NTFS, which safety copies need.")
+    if sys.platform == "win32":
+        _check_drive(path)
     probe = path / f".fg_slim_{os.getpid()}.tmp"
     try:
         probe.write_bytes(b"")
@@ -62,8 +57,19 @@ def _check_usable(path: Path) -> None:
         raise RuntimeError("FG-Slim isn't allowed to save in that folder.") from None
 
 
+def _check_drive(path: Path) -> None:
+    root = path.resolve().anchor
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    if k32.GetDriveTypeW(ctypes.c_wchar_p(root)) not in (_DRIVE_FIXED, _DRIVE_REMOVABLE):
+        raise RuntimeError("Pick a folder on a drive in this PC. Network folders don't work.")
+    kind = ctypes.create_unicode_buffer(64)
+    ok = k32.GetVolumeInformationW(ctypes.c_wchar_p(root), None, 0, None, None, None, kind, 64)
+    if not ok or kind.value != "NTFS":
+        raise RuntimeError("That drive isn't formatted as NTFS, which safety copies need.")
+
+
 def is_linked(game_dir: Path) -> bool:
-    return os.path.isjunction(game_dir / BACKUP_DIR)
+    return is_link(game_dir / BACKUP_DIR)
 
 
 def require_reachable(game_dir: Path) -> None:
@@ -98,10 +104,13 @@ def prepare(mod: GameModule, game_dir: Path) -> None:
         n += 1
         target = place / STORE / f"{mod.id}-{n}"
     target.mkdir(parents=True, exist_ok=True)
-    import _winapi
-
     try:
-        _winapi.CreateJunction(str(target), str(link))
+        if sys.platform == "win32":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            os.symlink(target, link, target_is_directory=True)
     except OSError as exc:
         raise RuntimeError(f"The safety copy folder couldn't be linked ({exc.strerror}).") from exc
 
@@ -117,7 +126,10 @@ def remove_empty(game_dir: Path) -> None:
         for root, _, _ in os.walk(top, topdown=False):
             if Path(root) != top:
                 os.rmdir(root)
-        os.rmdir(top)  # for a link this removes just the link
+        if os.path.islink(top):
+            os.unlink(top)
+        else:
+            os.rmdir(top)  # for a junction this removes just the link
         if target is not None and target.parent.name == STORE:
             os.rmdir(target)
             os.rmdir(target.parent)

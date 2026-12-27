@@ -3,6 +3,8 @@ own, and the signed list that tells installed copies about both.
 
 Run with: python tools/build_release.py
 For new game scripts only: python tools/build_release.py --scripts-only
+The app for Linux is made first, on Linux, with tools/build_linux.py. When the one for this
+version is in dist, the signed list has it too.
 Raise the version in gui-rs/Cargo.toml (app) or fg_slim/__init__.py (scripts) first.
 
 Python and its packages are taken from the Python that runs this script. The zip is not
@@ -37,7 +39,8 @@ PRIVATE_KEY = Path.home() / ".fg-slim" / "update-key.pem"
 # The oldest app that can use the current game scripts. Raise it when the two change together.
 NEEDS_APP = "0.1.2"
 GUI = ROOT / "gui-rs"
-TARGET = "x86_64-pc-windows-msvc"
+WINDOWS = sys.platform == "win32"
+TARGET = "x86_64-pc-windows-msvc" if WINDOWS else "x86_64-unknown-linux-gnu"
 PACKAGES = ("numpy", "pillow", "pycryptodome", "texture2ddecoder")
 TAG = f"python{sys.version_info.major}{sys.version_info.minor}"
 
@@ -102,15 +105,19 @@ def app_version() -> str:
     return re.search(r'^version = "(.+?)"', (GUI / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
 
 
+def linux_name(version: str) -> str:
+    return f"FG-Slim-{version}-linux.tar.gz"
+
+
 def cargo_build(folder: Path, made: str) -> bytes:
     cargo = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
     rustup = Path(os.environ.get("RUSTUP_HOME") or Path.home() / ".rustup")
     # The last match wins, so the most specific folder comes last.
     renames = [(Path.home(), "home"), (rustup, "rustup"), (cargo, "cargo"), (ROOT, "fg-slim")]
     flags = [f"--remap-path-prefix={a}={b}" for a, b in renames]
-    # Builds in the Visual C++ runtime, which not every PC has.
-    flags += ["-C", "target-feature=+crt-static"]
-    out = folder / "target" / "dist"
+    if WINDOWS:  # builds in the Visual C++ runtime, which not every PC has
+        flags += ["-C", "target-feature=+crt-static"]
+    out = Path(os.environ.get("CARGO_TARGET_DIR") or folder / "target") / "dist"
     env = {**os.environ, "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}
     run("cargo", "build", "--release", "--locked", "--target", TARGET, "--target-dir", str(out),
         "--manifest-path", str(folder / "Cargo.toml"), env=env)
@@ -132,10 +139,17 @@ def build_unkraken() -> bytes:
 def scripts() -> Iterator[Tuple[str, bytes]]:
     """What git knows about or would add, so ignored files never get in."""
     listed = run("git", "ls-files", "-co", "--exclude-standard", "-z", "--",
-                 "main.py", "fg_slim", "stub", "tools/texconv.exe", "tools/unkraken.dll", "THIRD-PARTY.md", "LICENSE", cwd=ROOT)
+                 "main.py", "fg_slim", "stub", "tools/texconv.exe", "tools/unkraken.dll", "tools/*.so",
+                 "THIRD-PARTY.md", "LICENSE", cwd=ROOT)
     for name in sorted(filter(None, listed.split("\0"))):
         if (ROOT / name).is_file():
             yield name, (ROOT / name).read_bytes()
+
+
+def only_for(system: str, files: Dict[str, bytes]) -> Dict[str, bytes]:
+    """The scripts are for both systems. An app only needs the libraries for its own."""
+    other = (".so",) if system == "windows" else (".dll", ".exe")
+    return {name: data for name, data in files.items() if not name.endswith(other)}
 
 
 def add_python(b: Bundle) -> None:
@@ -158,6 +172,10 @@ def add_python(b: Bundle) -> None:
     b.add(f"python/{TAG}._pth", f"{TAG}.zip\n.\npackages\n..\n".encode())
     b.add("licenses/python.txt", (base / "LICENSE.txt").read_bytes())
 
+    add_packages(b, "python/packages")
+
+
+def add_packages(b: Bundle, to: str) -> None:
     for package in PACKAGES:
         dist = importlib.metadata.distribution(package)
         for f in dist.files or []:
@@ -169,14 +187,14 @@ def add_python(b: Bundle) -> None:
             if name.startswith("..") or ".dist-info/" in name or SKIP_PACKAGE_FILES.search(name):
                 continue
             data = path.read_bytes()
-            b.add(f"python/packages/{name}", data)
+            b.add(f"{to}/{name}", data)
             if name.endswith(".py"):
                 folder, _, file = name.rpartition("/")
                 pyc = f"{folder}/__pycache__/{file[:-3]}.{sys.implementation.cache_tag}.pyc"
-                b.add(f"python/packages/{pyc}", compiled(data, name))
+                b.add(f"{to}/{pyc}", compiled(data, name))
 
 
-def check_imports(b: Bundle) -> None:
+def check_imports(b: Bundle, python: str) -> None:
     """Every import in the scripts has to work with the Python that goes along, also the ones
     inside functions, which would otherwise only fail in the middle of a trim."""
     wanted = set()
@@ -187,26 +205,30 @@ def check_imports(b: Bundle) -> None:
                     wanted |= {a.name for a in n.names}
                 elif isinstance(n, ast.ImportFrom) and not n.level:
                     wanted.add(n.module or "")
+    if not WINDOWS:
+        wanted -= {"_winapi", "msvcrt", "winreg"}
     with tempfile.TemporaryDirectory() as tmp:
         for name, data in b.files.items():
             to = Path(tmp, name)
             to.parent.mkdir(parents=True, exist_ok=True)
             to.write_bytes(data)
         test = "import importlib, sys\nfor m in sys.argv[1:]: importlib.import_module(m)"
-        done = subprocess.run([str(Path(tmp, "python", "python.exe")), "-c", test, *sorted(wanted)],
+        Path(tmp, python).chmod(0o755)
+        done = subprocess.run([str(Path(tmp, python)), "-c", test, *sorted(wanted)],
                               cwd=tmp, capture_output=True, text=True)
     if done.returncode:
         raise SystemExit("Not built: the scripts need something that isn't included.\n" + done.stderr)
 
 
-def rust_licenses() -> str:
-    meta = json.loads(run("cargo", "metadata", "--format-version", "1", "--locked",
-                          "--filter-platform", TARGET, "--manifest-path", str(GUI / "Cargo.toml")))
-    used = {n["id"] for n in meta["resolve"]["nodes"]}
+def rust_licenses(*folders: Path) -> str:
     texts: Dict[str, List[str]] = {}
-    for p in meta["packages"]:
-        if p["id"] not in used or p["source"] is None:
-            continue
+    packages = {}
+    for folder in folders:
+        meta = json.loads(run("cargo", "metadata", "--format-version", "1", "--locked",
+                              "--filter-platform", TARGET, "--manifest-path", str(folder / "Cargo.toml")))
+        used = {n["id"] for n in meta["resolve"]["nodes"]}
+        packages.update({p["id"]: p for p in meta["packages"] if p["id"] in used and p["source"]})
+    for p in packages.values():
         name = f"{p['name']} {p['version']} ({p['license']})"
         folder = Path(p["manifest_path"]).parent
         found = [f for f in sorted(folder.iterdir())
@@ -215,7 +237,7 @@ def rust_licenses() -> str:
             f"No license file is included. See {p['repository']}"
         ]:
             texts.setdefault(text, []).append(name)
-    parts = ["FG-Slim.exe is built with these Rust packages."]
+    parts = ["FG-Slim is built with these Rust packages."]
     parts += ["\n".join(sorted(names)) + "\n\n" + text for text, names in texts.items()]
     return ("\n\n" + "=" * 80 + "\n\n").join(parts) + "\n"
 
@@ -269,20 +291,26 @@ def main() -> None:
     made.append(out)
 
     if args.scripts_only:
-        app = updates.read_list(list_file.read_bytes())["app"]
+        apps = {name: e for name, e in updates.read_list(list_file.read_bytes()).items() if name != "scripts"}
     else:
         b = Bundle()
         b.add("FG-Slim.exe", build_app())
-        b.files.update(pack.files)
+        b.files.update(only_for("windows", pack.files))
         add_python(b)
-        check_imports(b)
-        b.add("licenses/rust-packages.txt", rust_licenses().encode())
+        check_imports(b, "python/python.exe")
+        b.add("licenses/rust-packages.txt", rust_licenses(GUI).encode())
         b.add("READ ME.txt", READ_ME.format(version=version).replace("\n", "\r\n").encode())
         out = dist / f"FG-Slim-{version}.zip"
-        app = listed(version, tag, out, write_zip(out, "FG-Slim", b.files), notes=args.notes)
+        apps = {"app": listed(version, tag, out, write_zip(out, "FG-Slim", b.files), notes=args.notes)}
         made.append(out)
+        linux = dist / linux_name(version)
+        if linux.is_file():
+            apps["app_linux"] = listed(version, tag, linux, linux.read_bytes(), notes=args.notes)
+            made.append(linux)
+        else:
+            print("Without an app for Linux: run tools/build_linux.py there first.")
     if signed:
-        list_file.write_bytes(sign({"app": app, "scripts": entry}))
+        list_file.write_bytes(sign({**apps, "scripts": entry}))
         made.append(list_file)
 
     for f in made:

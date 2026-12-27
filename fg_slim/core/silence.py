@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import os
 import struct
+import sys
 import zlib
 from pathlib import Path
 from typing import NamedTuple, Optional
 
 from fg_slim.core import compact, sparse
+from fg_slim.core.steam import file_size_on_disk
 
 PCM, ADPCM, VORBIS, PTADPCM = 0xFFFE, 2, 0xFFFF, 0x8311
 
@@ -182,14 +184,29 @@ def wave_bank(data: bytes) -> Optional[bytes]:
     return data[:wave] + bytes(size) + data[wave + size :]
 
 
+def zeros_supported() -> bool:
+    """Whether songs that become zeros can be made small. On Linux the zeros are just freed."""
+    return compact.supported() or sys.platform == "linux"
+
+
+def is_done(path: Path) -> bool:
+    """Whether a loose song takes up next to nothing, which only silent ones do."""
+    if sys.platform == "win32":
+        return compact.is_compressed(path)
+    return file_size_on_disk(path) < path.stat().st_size // 2
+
+
 def shrink_file(path: Path, new: Optional[bytes], backup: Optional[Path]) -> bool:
-    """Put a silent version in place of a loose file, stored with Windows' own compression."""
+    """Put a silent version in place of a loose file, stored so that it takes up little space."""
     if new is None:
         return False
     tmp = path.with_name(path.name + ".fgtmp")
     try:
         tmp.write_bytes(new)
-        compact.compress(tmp)
+        if compact.supported():
+            compact.compress(tmp)
+        else:
+            sparse.free_zeros(tmp)
         if backup is not None and not backup.exists():
             backup.parent.mkdir(parents=True, exist_ok=True)
             sparse.move_file(path, backup)

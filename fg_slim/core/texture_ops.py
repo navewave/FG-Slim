@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import shutil
 import struct
 import subprocess
@@ -20,12 +21,16 @@ PACKAGE_FILE_TAG = b"\xC1\x83\x2A\x9E"
 SUPPORTED_PFS = ("PF_BC7", "PF_DXT5", "PF_DXT1")
 
 
+# What packs pictures: Microsoft's texconv on Windows, our own small library elsewhere.
+_PACKER = "texconv.exe" if sys.platform == "win32" else "libtexpack.so"
+
+
 def find_texconv(explicit_path: Optional[str] = None) -> Optional[str]:
     if explicit_path and Path(explicit_path).is_file():
         return explicit_path
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
-        bundled = Path(meipass) / "tools" / "texconv.exe"
+        bundled = Path(meipass) / "tools" / _PACKER
         if bundled.is_file():
             return str(bundled)
     here = (
@@ -34,10 +39,10 @@ def find_texconv(explicit_path: Optional[str] = None) -> Optional[str]:
         else Path(__file__).resolve().parent
     )
     for base in (here, here.parent.parent):
-        local = base / "tools" / "texconv.exe"
+        local = base / "tools" / _PACKER
         if local.is_file():
             return str(local)
-    return shutil.which("texconv")
+    return shutil.which("texconv") if sys.platform == "win32" else None
 
 
 @dataclass
@@ -246,6 +251,19 @@ def stub_texture(
     return new_uasset, new_uexp, new_ubulk
 
 
+def _encode_with_library(img: Image.Image, target_fmt: str, library: str) -> bytes:
+    """The same, for systems without texconv.exe. See the texpack folder."""
+    pack = ctypes.CDLL(library).pack_texture
+    pack.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                     ctypes.c_void_p, ctypes.c_size_t]
+    kind = {"BC1_UNORM": 1, "BC7_UNORM": 7}[target_fmt]
+    rgba = img.convert("RGBA").tobytes()
+    out = ctypes.create_string_buffer((img.width + 3) // 4 * ((img.height + 3) // 4) * (8 if kind == 1 else 16))
+    if pack(rgba, len(rgba), img.width, img.height, kind, out, len(out)) != 1:
+        raise RuntimeError("A picture couldn't be packed.")
+    return out.raw
+
+
 def _encode_dds_with_texconv(img: Image.Image, target_fmt: str, texconv_exe: str) -> bytes:
     """Encode an RGBA PIL Image to raw BC7_UNORM or BC1_UNORM bytes using texconv.exe."""
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -298,7 +316,7 @@ def resize_ui_texture(
 
     texconv_exe = find_texconv(texconv_path)
     if not texconv_exe:
-        raise RuntimeError("texconv.exe not found; cannot re-encode UI textures")
+        raise RuntimeError(f"{_PACKER} not found; cannot re-encode UI textures")
 
     bgra = texture2ddecoder.decode_bc7(mip0.inline_data, mip0.sx, mip0.sy)
     img = Image.frombytes("RGBA", (mip0.sx, mip0.sy), bgra, "raw", "BGRA")
@@ -318,7 +336,8 @@ def resize_ui_texture(
 
     target_fmt = "BC1_UNORM" if use_bc1 else "BC7_UNORM"
     target_pf = "PF_DXT1" if use_bc1 else "PF_BC7"
-    encoded = _encode_dds_with_texconv(resized, target_fmt, texconv_exe)
+    encode = _encode_with_library if texconv_exe.endswith(".so") else _encode_dds_with_texconv
+    encoded = encode(resized, target_fmt, texconv_exe)
 
     new_mip = MipEntry(
         cooked=1,

@@ -1,3 +1,4 @@
+import errno
 """Safety copies kept in a place the player picked, on made-up games."""
 
 import os
@@ -71,7 +72,7 @@ class CopiesTest(unittest.TestCase):
 
         def replace(a, b):
             if (BACKUP_DIR in Path(a).parts) != (BACKUP_DIR in Path(b).parts):
-                raise OSError(0, "different drive", str(a), 17)
+                raise OSError(errno.EXDEV, "different drive", str(a), 17)
             real(a, b)
 
         p = mock.patch.object(sparse.os, "replace", replace)

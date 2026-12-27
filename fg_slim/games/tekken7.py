@@ -23,7 +23,7 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from fg_slim.core import compact, gentle, pcm, sparse, steps, ue4_textures
+from fg_slim.core import compact, gentle, pcm, silence, sparse, steps, ue4_textures
 from fg_slim.core.base import BACKUP_DIR, GameModule, ProgressCb, ScanResult, SlimOption
 from fg_slim.core.steam import dir_size_bytes, file_size_on_disk, require_space_for
 
@@ -264,13 +264,16 @@ def _music(game_dir: Path) -> Dict[str, Dict[Path, List[int]]]:
                 elif r.path.endswith(".bnk"):
                     banks.append(_bank_objects(f, r))
     objects = b"\0".join(banks)
-    out: Dict[str, Dict[Path, List[int]]] = {"music_smaller": {}, "music_off": {}, "rounded": {}}
+    out: Dict[str, Dict[Path, List[int]]] = {"music_smaller": {}, "music_off": {}, "rounded": {}, "stays_big": {}}
     for pak, i, r, song, sample in songs:
         name = r.path.rsplit("/", 1)[-1][:-4]
         if not name.isdigit() or struct.pack("<I", int(name)) in objects:
             continue
         if sample.count(0) < len(sample) * 0.9:
             out["music_off"].setdefault(pak, []).append(i)
+            # A silent Vorbis song is not all zeros, so it only gets smaller with compression.
+            if song.codec == _VORBIS and not compact.supported():
+                out["stays_big"].setdefault(pak, []).append(i)
         if song.codec == _PCM and pcm.available():
             loud, done = pcm.loud_blocks(sample, song.channels)
             if loud > 2 * done:
@@ -478,8 +481,9 @@ class Tekken7Module(GameModule):
             sizes = []
             for pak, places in music[key].items():
                 records = _read_records(pak)[0]
-                sizes += [records[i].size for i in places]
-            if sizes and compact.supported():
+                same = music["stays_big"].get(pak, []) if key == "music_off" else []
+                sizes += [records[i].size for i in places if i not in same]
+            if sizes and (compact.supported() or key == "music_off" and silence.zeros_supported()):
                 # Silencing adds to shrinking, so the sizes can be added up.
                 freed = int(sum(sizes) * share - already * (key == "music_off")) - (opts[-1].size_bytes if opts and opts[-1].id == "music_smaller" else 0)
                 opts.append(SlimOption(key, label, desc, key == "music_smaller", freed, len(sizes)))
@@ -564,10 +568,14 @@ class Tekken7Module(GameModule):
                             report and (lambda i: report(i, len(places), label)),
                         )
                     )
-                    # This only pays off once the archive is compressed.
+                    # This only pays off once the archive is compressed, or the zeros are freed.
                     if progress_cb:
                         progress_cb(0, 0, f"Packing {pak.name}")
-                    compact.compress(pak)
+                    if compact.supported():
+                        compact.compress(pak)
+                    elif music_key == "music_off":
+                        records = _read_records(pak)[0]
+                        sparse.free_zeros(pak, [(records[i].offset, records[i].offset + records[i].size) for i in places])
 
         if "textures_1024" in selected_ids:
             steps.begin(["textures_1024"], progress_cb)

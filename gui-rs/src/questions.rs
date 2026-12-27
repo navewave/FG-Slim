@@ -280,8 +280,7 @@ impl Answers {
     }
 
     fn path() -> Option<PathBuf> {
-        let dir = std::env::var_os("LOCALAPPDATA")?;
-        Some(PathBuf::from(dir).join("FG-Slim").join("answers.json"))
+        Some(crate::backend::data_dir()?.join("answers.json"))
     }
 
     pub fn load() -> Self {

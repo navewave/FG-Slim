@@ -1,4 +1,5 @@
-//! Reads an Xbox-style controller through Windows (XInput), in the background.
+//! Reads an Xbox-style controller in the background: through XInput on Windows, and straight
+//! from the system on Linux, which includes the Steam Deck's own buttons.
 
 use crate::nav::Btn;
 use eframe::egui;
@@ -16,6 +17,7 @@ struct Gamepad {
     right: [i16; 2],
 }
 
+#[cfg(windows)]
 #[repr(C)]
 #[derive(Default)]
 struct State {
@@ -24,7 +26,7 @@ struct State {
 }
 
 #[cfg(windows)]
-fn read(slot: u32) -> Option<Gamepad> {
+fn read_slot(slot: u32) -> Option<Gamepad> {
     #[link(name = "xinput9_1_0", kind = "raw-dylib")]
     extern "system" {
         fn XInputGetState(slot: u32, out: *mut State) -> u32;
@@ -34,10 +36,26 @@ fn read(slot: u32) -> Option<Gamepad> {
     (unsafe { XInputGetState(slot, &mut s) } == 0).then_some(s.pad)
 }
 
-#[cfg(not(windows))]
-fn read(_slot: u32) -> Option<Gamepad> {
-    None
+/// The controller that was found last.
+#[cfg(windows)]
+#[derive(Default)]
+struct Source(Option<u32>);
+
+#[cfg(windows)]
+impl Source {
+    fn read(&mut self) -> Option<Gamepad> {
+        let known = self.0.and_then(|s| Some((s, read_slot(s)?)));
+        let found = known.or_else(|| (0..4).find_map(|s| Some((s, read_slot(s)?))));
+        self.0 = found.map(|f| f.0);
+        found.map(|f| f.1)
+    }
 }
+
+#[cfg(not(windows))]
+#[path = "pad_linux.rs"]
+mod linux;
+#[cfg(not(windows))]
+use linux::Source;
 
 const BUTTONS: [(u16, Btn); 10] = [
     (0x0001, Btn::Up),
@@ -68,7 +86,7 @@ fn held(p: &Gamepad) -> u16 {
 pub fn listen(ctx: egui::Context, active: Arc<AtomicBool>) -> Receiver<Btn> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut slot = None;
+        let mut source = Source::default();
         let (mut was, mut again) = (0, Instant::now());
         loop {
             if !active.load(Ordering::Relaxed) {
@@ -77,16 +95,12 @@ pub fn listen(ctx: egui::Context, active: Arc<AtomicBool>) -> Receiver<Btn> {
                 std::thread::sleep(Duration::from_millis(300));
                 continue;
             }
-            let Some((at, pad)) = slot
-                .and_then(|s| Some((s, read(s)?)))
-                .or_else(|| (0..4).find_map(|s| Some((s, read(s)?))))
-            else {
+            let Some(pad) = source.read() else {
                 // Looking for one that isn't there is slow, so not too often.
-                (slot, was) = (None, u16::MAX);
+                was = u16::MAX;
                 std::thread::sleep(Duration::from_secs(2));
                 continue;
             };
-            slot = Some(at);
             let now = held(&pad);
             let mut fresh = now & !was;
             if fresh & DIRECTIONS != 0 {
@@ -120,6 +134,7 @@ mod tests {
         assert_eq!(stick(0, 0), 0);
         assert_eq!(stick(0, i16::MIN), 0x0002);
         assert_eq!(stick(i16::MAX, 0), 0x0008);
+        #[cfg(windows)]
         assert_eq!(std::mem::size_of::<State>(), 16);
     }
 }
