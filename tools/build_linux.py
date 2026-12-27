@@ -33,7 +33,7 @@ READ_ME = """FG-Slim {version} for Linux and the Steam Deck
 FG-Slim finds your Steam games by itself. After the first time, it's in the app menu too.
 To use it in Gaming Mode, right-click it there and choose "Add to Steam".
 
-To remove FG-Slim, delete this folder. Its settings are in ~/.local/share/FG-Slim.
+To remove FG-Slim, delete this folder. Its settings and log are in ~/.local/share/FG-Slim.
 
 Licenses of everything included are in THIRD-PARTY.md and the licenses folder.
 """

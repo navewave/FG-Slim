@@ -15,7 +15,7 @@ from typing import Dict, List, Optional
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from fg_slim import __version__
-from fg_slim.core import copies, gentle, history, library, scan_cache, steps, updates
+from fg_slim.core import copies, gentle, history, library, log, scan_cache, steps, updates
 from fg_slim.core.base import GameModule
 from fg_slim.core.library import backup_info, game_size, update_info
 from fg_slim.core.steam import (
@@ -312,12 +312,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.restore:
+        run = log.Run(f"Restore {mod.name}")
         try:
             require_closed(gdir)
+            gentle.stay_awake()
             copies.require_reachable(gdir)
             copies.drop_unfinished(gdir)
-            summary = history.undo(mod, gdir, _pcb)
+            summary = history.undo(mod, gdir, run.watch(_pcb))
+            run.end(summary)
         except Exception as exc:
+            run.end(str(exc), exc)
             if args.json:
                 print(json.dumps({"type": "error", "error": str(exc)}), flush=True)
             else:
@@ -390,17 +394,22 @@ def main(argv: Optional[List[str]] = None) -> int:
         else:
             selected = {o.id for o in scan.options if o.default}
 
+        kept = "without a safety copy" if args.no_backup else "with a safety copy"
+        run = log.Run(f"Trim {mod.name} {kept}: {', '.join(sorted(selected))}")
         try:
             require_closed(gdir)
+            gentle.stay_awake()
             if args.no_backup:
                 copies.require_reachable(gdir)
             else:
                 copies.prepare(mod, gdir)
             offered = {o.id: o.size_bytes for o in scan.options}
             summary = history.slim(
-                mod, gdir, selected, offered, not args.no_backup, _pcb, old.get("old_total_bytes") or game_size(mod, gdir)
+                mod, gdir, selected, offered, not args.no_backup, run.watch(_pcb), old.get("old_total_bytes") or game_size(mod, gdir)
             )
+            run.end(summary)
         except Exception as exc:
+            run.end(str(exc), exc)
             # A half-written archive is of no use, and can be as big as the game.
             for pattern in ("*.pak.new", "*.pak.tmp"):
                 for tmp in gdir.rglob(pattern):

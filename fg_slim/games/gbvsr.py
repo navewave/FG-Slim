@@ -6,6 +6,7 @@ import concurrent.futures
 import os
 import re
 import shutil
+import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Dict, Iterable, List, Set, Tuple
@@ -184,7 +185,9 @@ def _seconds(act: str, parts: Iterable[PakEntryMeta]) -> float:
 
 def _resize_seconds(size: int) -> float:
     """The same for making one picture smaller, which most small ones don't need."""
-    one = 0.002 if size < 200_000 else min(1.5, 0.22 * size / 1e6)
+    # The packer used on Linux is about three times as fast as texconv.
+    rate, most = (0.22, 1.5) if sys.platform == "win32" else (0.07, 0.5)
+    one = 0.002 if size < 200_000 else min(most, rate * size / 1e6)
     return one / gentle.workers()
 
 

@@ -137,6 +137,15 @@ impl FgSlimApp {
                 }
             });
 
+            section(ui, "Log", "What was done to each game, and what went wrong. It never leaves this device by itself.", |ui| {
+                if let Some(folder) = crate::backend::data_dir() {
+                    if item(ui, "log.txt", "Send this file along when you report a problem", vec![plain("Open folder")]).is_some() {
+                        let _ = std::fs::create_dir_all(&folder);
+                        app.act = Some(Act::Open(folder.to_string_lossy().into_owned()));
+                    }
+                }
+            });
+
             section(ui, "Updates", "New game scripts install by themselves. For a new version of FG-Slim, you're asked first.", |ui| {
                 let (mut text, mut color) = (String::new(), SOFT);
                 let mut new = None;

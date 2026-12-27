@@ -14,6 +14,8 @@ mod pad;
 mod questions;
 mod restore;
 mod run;
+#[cfg(not(windows))]
+mod steam_art;
 mod settings;
 mod shell;
 #[cfg(feature = "shots")]
@@ -835,14 +837,15 @@ impl eframe::App for FgSlimApp {
             #[cfg(not(windows))]
             if let (true, Ok(exe)) = (self.can_update, std::env::current_exe()) {
                 menu_linux::add(&exe);
+                std::thread::spawn(move || steam_art::add(&exe));
             }
             self.scan(ctx);
         }
         #[cfg(feature = "shots")]
         self.next_shot(ctx);
         // A screen this small is most likely held in the hands.
-        let small = ctx.input(|i| i.viewport().monitor_size).is_some_and(|m| m.x > 0.0 && m.x <= 1290.0 && m.y <= 810.0);
-        if small && !std::mem::replace(&mut self.maximized, true) {
+        let small = ctx.input(|i| i.viewport().monitor_size).is_some_and(is_small);
+        if small && !ctx.input(|i| i.viewport().fullscreen == Some(true)) && !std::mem::replace(&mut self.maximized, true) {
             // The window would otherwise be a little larger than what the taskbar leaves free.
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
         }
@@ -883,12 +886,35 @@ fn app_icon() -> egui::IconData {
     egui::IconData { rgba: icon::draw(S), width: S as u32, height: S as u32 }
 }
 
+/// The Steam Deck's screen is built in sideways, and its desktop reports it that way.
+fn is_small(screen: egui::Vec2) -> bool {
+    screen.min_elem() > 0.0 && screen.max_elem() <= 1290.0 && screen.min_elem() <= 810.0
+}
+
+/// Whether to open over the whole screen, and whether to fill what the taskbar leaves free.
+#[cfg(not(windows))]
+fn opens_as() -> (bool, bool) {
+    // Set by Steam's Gaming Mode, which shows one program at a time.
+    let gaming = std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some()
+        || std::env::var("SteamGamepadUI").is_ok_and(|v| v == "1");
+    let vendor = std::fs::read_to_string("/sys/devices/virtual/dmi/id/sys_vendor");
+    (gaming, !gaming && vendor.is_ok_and(|v| v.trim() == "Valve"))
+}
+
+#[cfg(windows)]
+fn opens_as() -> (bool, bool) {
+    (false, false)
+}
+
 fn main() -> eframe::Result<()> {
+    let (whole, filled) = opens_as();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("fg-slim")
             .with_inner_size([1360.0, 860.0])
             .with_min_inner_size([1040.0, 640.0])
+            .with_fullscreen(whole)
+            .with_maximized(filled)
             .with_icon(Arc::new(app_icon()))
             .with_title("FG-Slim"),
         ..Default::default()
@@ -926,6 +952,13 @@ mod tests {
             })
             .collect();
         g
+    }
+
+    #[test]
+    fn a_sideways_screen_is_small_too() {
+        assert!(is_small(egui::vec2(1280.0, 800.0)) && is_small(egui::vec2(800.0, 1280.0)));
+        assert!(!is_small(egui::vec2(1920.0, 1080.0)) && !is_small(egui::vec2(1080.0, 1920.0)));
+        assert!(!is_small(egui::Vec2::ZERO));
     }
 
     #[test]
