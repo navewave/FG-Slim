@@ -9,7 +9,7 @@
 Story videos, gallery art, extra languages and oversized textures can go.<br>
 Fighters, stages, online play and training mode stay.
 
-[Results](#results) · [Games](#supported-games) · [How to use](#how-to-use) · [Restore](#getting-files-back) · [FAQ](#faq) · [Build it](#build-it-yourself)
+[Download](https://github.com/navewave/FG-Slim/releases/latest) · [Results](#results) · [Games](#supported-games) · [How to use](#how-to-use) · [Restore](#getting-files-back) · [FAQ](#faq) · [Build it](#build-it-yourself)
 
 <br>
 
@@ -39,12 +39,12 @@ These sizes include optional cuts, such as softer textures and, in some games, n
 
 <table>
 <tr>
-<td width="50%"><img src="assets/screenshots/one-game.png" alt="Choices for one game, Street Fighter 6"></td>
-<td width="50%"><img src="assets/screenshots/restore.png" alt="The Restore page, with games that were trimmed"></td>
+<td width="50%" align="center"><img src="assets/screenshots/one-game.png" alt="Choices for one game, Street Fighter 6"><br>1. Choose what to keep</td>
+<td width="50%" align="center"><img src="assets/screenshots/review.png" alt="The summary before trimming: what goes from each game and how much space it frees"><br>2. Check the summary</td>
 </tr>
 <tr>
-<td align="center">Choices for a single game</td>
-<td align="center">Trimmed games and how to restore them</td>
+<td width="50%" align="center"><img src="assets/screenshots/trimming.png" alt="Tekken 8 being trimmed, with the time left and each step"><br>3. Let it trim</td>
+<td width="50%" align="center"><img src="assets/screenshots/restore.png" alt="The Restore page, with games that were trimmed"><br>4. See trimmed games, or restore them</td>
 </tr>
 </table>
 
@@ -65,15 +65,18 @@ These sizes include optional cuts, such as softer textures and, in some games, n
 
 ## How to use
 
-> [!NOTE]
-> There is no ready-made download yet. For now, [build it yourself](#build-it-yourself).
+You need Windows 10 or later. Nothing else has to be installed.
 
-1. **Close your games** and open `FG-Slim.exe`.
-2. **Choose what to keep.** The suggestions are a good start. Pick a game on the left to change only that one.
-3. **Press Review** and check the list.
-4. **Choose what happens to the old files:** free the space right away, or keep a safety copy first.
-5. **Press Trim** and leave FG-Slim open until it's done.
-6. **Play a match or two.** If you kept a safety copy and all is well, remove it under **Restore** to get the space back.
+1. **[Download the latest release](https://github.com/navewave/FG-Slim/releases/latest)** (the file named `FG-Slim-` and a version number) and extract the whole zip.
+2. **Close your games** and open `FG-Slim.exe`.
+3. **Choose what to keep.** The suggestions are a good start. Pick a game on the left to change only that one.
+4. **Press Review** and check the list.
+5. **Choose what happens to the old files:** free the space right away, or keep a safety copy first.
+6. **Press Trim** and leave FG-Slim open until it's done.
+7. **Play a match or two.** If you kept a safety copy and all is well, remove it under **Restore** to get the space back.
+
+> [!NOTE]
+> Windows may say it doesn't recognize FG-Slim, because the app isn't signed. Choose **More info**, then **Run anyway**.
 
 Granblue Fantasy Versus: Rising and The King of Fighters XV need the Steam launch option `-fileopenlog` once they're trimmed. FG-Slim can add it for you.
 
@@ -120,6 +123,12 @@ A safety copy takes space until you remove it, and can go on another drive (see 
 <summary><b>What happens when a game updates?</b></summary>
 
 Steam may put some files back. FG-Slim lists the game as updated, and <b>Trim again</b> repeats your last choices.
+</details>
+
+<details>
+<summary><b>How does FG-Slim update itself?</b></summary>
+
+It looks for a new version when it opens and asks before installing one. Fixes for the game scripts install in the background. You can turn this off under <b>Settings</b>. Copies you build yourself don't update.
 </details>
 
 <details>

@@ -46,7 +46,6 @@ SKIP_STDLIB = {
 }
 SKIP_DLLS = re.compile(r"_test|_tkinter|_ctypes_test|t[ck]l?\d+t|^xx", re.I)
 SKIP_PACKAGE_FILES = re.compile(r"(^|/)(tests|SelfTest|__pycache__|include)/|\.(pyi|lib|a|h|c|pxd|pyx)$|/_avif\.")
-SKIP_SCRIPTS = {"fg_slim/gui.py", "fg_slim/core/test_harness.py"}
 
 READ_ME = """FG-Slim {version}
 
@@ -133,7 +132,7 @@ def scripts() -> Iterator[Tuple[str, bytes]]:
     listed = run("git", "ls-files", "-co", "--exclude-standard", "-z", "--",
                  "main.py", "fg_slim", "stub", "tools/texconv.exe", "tools/unkraken.dll", "THIRD-PARTY.md", "LICENSE", cwd=ROOT)
     for name in sorted(filter(None, listed.split("\0"))):
-        if name not in SKIP_SCRIPTS and (ROOT / name).is_file():
+        if (ROOT / name).is_file():
             yield name, (ROOT / name).read_bytes()
 
 

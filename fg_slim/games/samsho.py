@@ -146,7 +146,7 @@ def _rewrite(path: Path, game_dir: Path, selected: Set[str], keep_backup: bool, 
     for e in songs:
         jobs[e.path] = ([e], lambda read, e=e: [(e.path, silence.wem(d := read(e)) or d)])
     tmp = path.with_suffix(".pak.tmp")
-    pak.rewrite(tmp, jobs, dropped, progress_cb)
+    pak.rewrite(tmp, jobs, dropped, progress_cb, [e.path for e in movies + songs])
     bak = game_dir / "_fg_slim_backup" / path.relative_to(game_dir)
     # A backup is of the archive as Steam installed it. If the current one is not our own
     # rewrite, Steam has updated it since and the old backup is of no use.

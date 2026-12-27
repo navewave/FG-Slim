@@ -11,6 +11,8 @@ from typing import BinaryIO, Callable, Dict, List, Optional, Set, Tuple
 
 from Crypto.Cipher import AES
 
+from fg_slim.core import steps
+
 PAK_MAGIC = 0x5A6F12E1
 PAK_VERSION = 9
 FOOTER_AFTER_INDEX_SIZE = 222  # 16 (GUID) + 1 (bEncryptedIndex) + 44 (core) + 161 (comp methods)
@@ -260,10 +262,18 @@ def rewrite_pak(
     dropped = 0
     replaced = 0
     total = len(entries)
+    cost = [
+        0.0 if e.name in drop_names
+        else e.uncomp_size / 100e6 if e.name in replace_map
+        else 10e-6 + e.total_span / 400e6
+        for e in entries
+    ]  # seconds, roughly
+    spent, whole = 0.0, sum(cost) or 1.0
     buf_size = 4 * 1024 * 1024
 
     with open(src_path, "rb") as src, open(dst_path, "wb") as dst:
         for idx, e in enumerate(entries):
+            spent += cost[idx]
             if e.name in drop_names:
                 dropped += 1
                 continue
@@ -299,7 +309,8 @@ def rewrite_pak(
                     )
                 )
 
-            if progress_cb and (idx & 0x3FFF) == 0:
+            if progress_cb and (idx & 0x1FF) == 0:
+                steps.worked(spent / whole)
                 progress_cb(idx, total)
 
         index_offset = dst.tell()

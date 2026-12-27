@@ -162,6 +162,32 @@ def _applied_quality_options(reader: PakReader) -> Set[str]:
     }
 
 
+def _seconds(act: str, parts: Iterable[PakEntryMeta]) -> float:
+    """Roughly how long files take to go into the new archive, so the time left can be told."""
+    parts = list(parts)
+    packed, size = sum(m.comp_size for m in parts), sum(m.uncomp_size for m in parts)
+    copied = 40e-6 * len(parts) + packed / 450e6
+    if act == "stub_mp4":
+        return 40e-6
+    if act == "silence":
+        return size / 118e6
+    if act == "stub_ui":
+        return size / 350e6
+    if act in ("mipdrop", "resize_ui") and any(is_rewritten_entry(m) for m in parts if m.path.lower().endswith(".uasset")):
+        return copied
+    if act == "mipdrop" and any(m.path.lower().endswith(".ubulk") for m in parts):
+        return size / 170e6
+    if act == "resize_ui":
+        return size / 400e6  # only reading them, see `_resize_seconds`
+    return copied
+
+
+def _resize_seconds(size: int) -> float:
+    """The same for making one picture smaller, which most small ones don't need."""
+    one = 0.002 if size < 200_000 else min(1.5, 0.22 * size / 1e6)
+    return one / gentle.workers()
+
+
 def _classify(path: str, selected: Set[str]) -> str:
     pl = path.lower()
     if pl.endswith(".mp4"):
@@ -351,6 +377,15 @@ class GBVSRModule(PakBakMixin, GameModule):
 
             total = len(passthrough) + len(groups)
             done = 0
+            spent = sum(_seconds(act, [m]) for _, m, act in passthrough)
+            spent += sum(_seconds(group_act[b], parts.values()) for b, parts in groups.items())
+            resizing = sum(
+                _resize_seconds(parts[".uexp"].uncomp_size)
+                for b, parts in groups.items()
+                if group_act[b] == "resize_ui" and texconv and parts.keys() >= {".uasset", ".uexp"}
+                and not is_rewritten_entry(parts[".uasset"])
+            )
+            first, whole, spent = spent or 1.0, spent + resizing or 1.0, 0.0
             writer = PakWriter(tmp, mount_point=reader.mount_point, path_hash_seed=reader.path_hash_seed, oodle=oodle)
             resize_queue = []
 
@@ -362,13 +397,17 @@ class GBVSRModule(PakBakMixin, GameModule):
                 else:
                     writer.write_raw_entry(path, reader.read_raw_entry_slice(m), m)
                 done += 1
+                spent += _seconds(act, [m])
                 if progress_cb and (done & 0x3FF) == 0:
+                    steps.worked(spent / first, spent / whole)
                     progress_cb(done, total, path.rsplit("/", 1)[-1])
 
             for base, parts in groups.items():
                 act = group_act[base]
                 if progress_cb and (done & 0x3F) == 0:
+                    steps.worked(spent / first, spent / whole)
                     progress_cb(done, total, base.rsplit("/", 1)[-1])
+                spent += _seconds(act, parts.values())
                 if ".uasset" not in parts or ".uexp" not in parts:
                     for m in parts.values():
                         writer.write_raw_entry(m.path, reader.read_raw_entry_slice(m), m)
@@ -424,13 +463,15 @@ class GBVSRModule(PakBakMixin, GameModule):
 
             if resize_queue and texconv:
                 steps.begin(selected_ids & {"resize_ui", "resize_ui_bc1"}, progress_cb)
+                spent, resizing = 0.0, resizing or 1.0
                 with concurrent.futures.ThreadPoolExecutor(gentle.workers()) as pool:
                     futs = {
                         pool.submit(resize_ui_texture, ua, ux, 0.5, 1024, bc1_opaque, texconv): parts
                         for _, parts, ua, ux in resize_queue
                     }
-                    for fut in concurrent.futures.as_completed(futs):
+                    for n, fut in enumerate(concurrent.futures.as_completed(futs), 1):
                         parts = futs[fut]
+                        spent += _resize_seconds(parts[".uexp"].uncomp_size)
                         try:
                             res = fut.result()
                         except Exception:
@@ -443,8 +484,9 @@ class GBVSRModule(PakBakMixin, GameModule):
                             writer.write_new_entry(parts[".uasset"].path, nu, compress=True)
                             writer.write_new_entry(parts[".uexp"].path, nx, compress=True)
                         done += 1
-                        if progress_cb and (done & 0xF) == 0:
-                            progress_cb(done, total, parts[".uasset"].path.rsplit("/", 1)[-1])
+                        if progress_cb and (n & 0xF) == 0:
+                            steps.worked(spent / resizing, (first + spent) / whole)
+                            progress_cb(n, len(futs), parts[".uasset"].path.rsplit("/", 1)[-1])
 
             writer.finalize()
 

@@ -142,7 +142,7 @@ pub struct Job {
 
 impl Job {
     pub fn new(kind: JobKind, games: Vec<Run>, keep_copy: bool, times: &Times) -> Self {
-        let guesses = games.iter().map(|r| (r.secs(), times.get(&time_key(kind, &r.id), r.bytes)));
+        let guesses = games.iter().map(|r| (r.secs(), times.get(&time_key(kind, r), r.bytes)));
         Self {
             pace: Pace::new(guesses.collect()),
             kind,
@@ -167,9 +167,10 @@ impl Job {
             let steps = &self.games[self.index].steps;
             self.pace.ahead(steps.iter().filter(later).map(|s| s.secs).sum());
         }
-        match at.part {
-            Some(p) => self.pace.step((p * 1000.0) as u64, 1000, now),
-            None => self.pace.step(at.current, at.total, now),
+        match (at.whole, at.part) {
+            (Some(p), _) => self.pace.whole(p, now),
+            (_, Some(p)) => self.pace.step((p * 1000.0) as u64, 1000, now),
+            _ => self.pace.step(at.current, at.total, now),
         }
         let detail = if at.message.is_empty() && at.now == self.at.now {
             std::mem::take(&mut self.at.message)
@@ -187,6 +188,9 @@ impl Job {
     }
 
     fn reached(&self) -> f64 {
+        if let Some(p) = self.at.whole {
+            return 0.02 + 0.96 * p.clamp(0.0, 1.0);
+        }
         let part = self.part().unwrap_or(0.0);
         let steps = &self.games[self.index].steps;
         let all: f64 = steps.iter().map(|s| s.secs).sum();
@@ -329,7 +333,7 @@ impl Job {
                     }
                 }
                 if !kind.in_background() && run.bytes > 0 {
-                    times.put(time_key(kind, &run.id), secs, run.bytes);
+                    times.put(time_key(kind, run), secs, run.bytes);
                 }
             }
             Err(e) => result.error = Some(e),
@@ -347,8 +351,14 @@ impl Job {
     }
 }
 
-fn time_key(kind: JobKind, id: &str) -> String {
-    format!("{kind:?}:{id}")
+/// Shrinking textures takes far longer than the rest, so runs with and without it are told apart.
+fn time_key(kind: JobKind, run: &Run) -> String {
+    let mut slow: Vec<&str> = run.steps.iter().map(|s| s.id.as_str()).filter(|id| takes_long(id)).collect();
+    slow.sort();
+    match kind {
+        JobKind::Slim => format!("Trim:{}:{}", run.id, slow.join("+")),
+        _ => format!("{kind:?}:{}", run.id),
+    }
 }
 
 pub struct Outcome {

@@ -492,7 +492,9 @@ class Tekken8Module(GameModule):
                     # Finding the textures is a round of its own, but a far shorter one.
                     done = at / max(of, 1)
                     done = done * 0.1 if msg.startswith("Looking") else 0.1 + done * 0.9 if msg else 0.0
-                    report(int(done * 1000), 1000, name)
+                    # A share and not a count, so the app doesn't show it as a number of files.
+                    steps.worked(done)
+                    report(0, 0, name)
 
             gone = dead.get(c.ucas, set())
             backup = bdir / f"{c.ucas.name}.ranges" if keep_backup else None

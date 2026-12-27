@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fg_slim.core import gentle, steps
+from fg_slim.core import gentle, steps, ue4_pak
 
 
 class StepsTest(unittest.TestCase):
@@ -33,6 +33,26 @@ class StepsTest(unittest.TestCase):
         self.assertEqual(steps.state(), {"now": ["b"], "part": 0.25, "done": ["a"]})
         at(6)
         self.assertEqual(steps.state()["part"], 1.0)
+
+    def test_work_counts_instead_of_files_when_it_is_known(self):
+        steps.begin(["textures"])
+        steps.worked(0.2, 0.1)
+        self.assertEqual(steps.state(), {"now": ["textures"], "part": 0.2, "done": [], "whole": 0.1})
+        steps.within(lambda *a: None, 0.5, 1.0)(9, 10, "")
+        self.assertAlmostEqual(steps.state()["part"], 0.6)
+        steps.begin(["music_off"])
+        self.assertEqual((steps.state()["part"], steps.state()["whole"]), (None, 0.1))
+
+    def test_one_huge_file_holds_up_the_rest(self):
+        def entry(path, mb):
+            return ue4_pak.Entry(path, 0, mb * 10**6, mb * 10**6, 0, b"", (), 0, 0)
+
+        order = [entry("a", 1), entry("huge", 140), entry("b", 1)]
+        first = {e.path: ([e], None) for e in order}
+        when = ue4_pak._schedule(order, first, ())
+        self.assertAlmostEqual(when[1], 10, delta=0.5)
+        self.assertLess(when[2] - when[1], 0.1)
+        self.assertLess(ue4_pak._schedule(order, first, {"huge"})[-1], 3)
 
     def test_several_files_fill_one_bar(self):
         with tempfile.TemporaryDirectory() as d:

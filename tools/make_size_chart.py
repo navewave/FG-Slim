@@ -132,7 +132,7 @@ def total_chart():
     ]
 
     def name_in(i, x, y, w, color):
-        """The game's name inside its part of the bar, where it fits. The other chart has them all."""
+        """The game's name inside its part of the "Before" bar, where it fits. The other chart has them all."""
         name = SHORT.get(GAMES[i][0], GAMES[i][0])
         if w > len(name) * 7.5 + 8:
             p.append(text(x + w / 2, y + 22, 13, color, name, 600, "middle"))
@@ -147,7 +147,6 @@ def total_chart():
         p.append(box(at, top, a, bar_h, DIM, f"{name}: {before:.2f} GB before"))
         p.append(box(to, bottom, b, bar_h, STAYS, f"{name}: {after:.2f} GB after"))
         name_in(i, at, top, a, GROUND)
-        name_in(i, to, bottom, b, GROUND)
         at, to = at + before * scale, to + after * scale
     p.append(box(to, bottom, PAD + bar_w - to, bar_h, BLUE, f"{SAVED:.0f} GB freed"))
     p.append(text((to + PAD + bar_w) / 2, bottom + 23, 17, TEXT, f"{SAVED:.0f} GB freed", 600, "middle"))

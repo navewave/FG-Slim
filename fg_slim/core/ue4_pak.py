@@ -3,22 +3,28 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
 import re
 import struct
+import time
 import zlib
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
+from typing import Callable, Container, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from Crypto.Cipher import AES
 
-from fg_slim.core import gentle, sparse
+from fg_slim.core import gentle, sparse, steps
 from fg_slim.core.base import ProgressCb
 from fg_slim.core.steam import new_archive
 
 MAGIC = 0x5A6F12E1
 BLOCK = 65536
+# How fast files go into a new archive, roughly. The first two are for one thread.
+_PACKED_PER_SEC = 14e6
+_SHRUNK_PER_SEC = 90e6  # textures lose their largest sizes, so little is left to pack
+_COPIED_PER_SEC = 400e6
 _TAG = b"\xC1\x83\x2A\x9E"
 _INLINE = 0x40
 _SEPARATE = 0x100
@@ -188,12 +194,14 @@ class Pak:
         jobs: Dict[str, Tuple[List[Entry], Job]],
         dropped: Iterable[str] = (),
         progress_cb: ProgressCb = None,
+        quick: Iterable[str] = (),
     ) -> int:
         """Write a copy to `tmp` with the jobs' entries replaced and `dropped` paths left out.
 
         `jobs` maps the path of a job's first entry to its entries and what makes the new files.
         Everything else is copied as stored. Files stored more than once are written once, with
-        every copy's index entry pointing there. Returns how many jobs changed something.
+        every copy's index entry pointing there. `quick` are jobs that leave little to pack, which
+        only matters for the progress. Returns how many jobs changed something.
         """
         gone = set(dropped)
         covered = {e.path for es, _ in jobs.values() for e in es}
@@ -230,6 +238,7 @@ class Pak:
 
             order = [e for e in self.entries if e.path in first or (e.path not in covered and e.path not in gone)]
             todo = iter([first[e.path] for e in order if e.path in first])
+            when = _schedule(order, first, set(quick))
             waiting: deque = deque()
 
             def refill() -> None:
@@ -239,10 +248,23 @@ class Pak:
                         return
                     waiting.append(pool.submit(work, *nxt))
 
+            def report(i: int, at: float) -> None:
+                if progress_cb:
+                    steps.worked(at / (when[-1] or 1.0))
+                    progress_cb(i + 1, len(order), order[i].path.rsplit("/", 1)[-1])
+
+            def result(job: Future, i: int):
+                """Waits for a job, and goes on reporting while a large file takes its time."""
+                began = time.monotonic()
+                start = when[i - 1] if i else 0.0
+                while wait([job], timeout=1).not_done:
+                    report(i, start + min(time.monotonic() - began, (when[i] - start) * 0.95))
+                return job.result()
+
             for i, e in enumerate(order):
                 if e.path in first:
                     refill()
-                    made = waiting.popleft().result()
+                    made = result(waiting.popleft(), i)
                     if made is None:
                         for old in first[e.path][0]:
                             place(old, None)
@@ -252,8 +274,8 @@ class Pak:
                             place(new, body)
                 else:
                     place(e, None)
-                if progress_cb and (i % 50 == 0 or i == len(order) - 1):
-                    progress_cb(i + 1, len(order), e.path.rsplit("/", 1)[-1])
+                if i % 50 == 0 or i == len(order) - 1:
+                    report(i, when[i])
 
             raw = _fstring(self.mount) + struct.pack("<i", len(index))
             raw += b"".join(_fstring(e.path) + self._record(e, e.off) for e in index)
@@ -266,6 +288,32 @@ class Pak:
                 dst.write(bytes([self.encrypted]))
             dst.write(struct.pack("<IIQQ20s", MAGIC, self.version, at, len(raw), hashlib.sha1(raw).digest()))
         return changed
+
+
+def _schedule(
+    order: List[Entry], first: Dict[str, Tuple[List[Entry], Job]], quick: Container[str]
+) -> List[float]:
+    """Roughly after how many seconds each file is in the new archive.
+
+    Files go in one by one, while several threads work ahead on the ones that change. So many
+    small ones go fast, but a single huge one holds up everything after it.
+    """
+    free = [0.0] * gentle.workers()
+    out: List[float] = []
+    now = 0.0
+    for e in order:
+        if e.path in first:
+            files = first[e.path][0]
+            size = sum(x.usz for x in files)
+            # Several files together are a texture, which gets smaller first.
+            fast = len(files) > 1 or e.path in quick
+            done = heapq.heappop(free) + size / (_SHRUNK_PER_SEC if fast else _PACKED_PER_SEC)
+            heapq.heappush(free, done)
+            now = max(now + size / _COPIED_PER_SEC, done)
+        else:
+            now += 20e-6 + e.csz / _COPIED_PER_SEC
+        out.append(now)
+    return out
 
 
 class Texture(NamedTuple):

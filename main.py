@@ -1,4 +1,4 @@
-"""FG-Slim entry point (GUI when run with no arguments, CLI otherwise)."""
+"""The command line of FG-Slim. The app runs this for everything it does with a game."""
 
 from __future__ import annotations
 
@@ -50,13 +50,7 @@ def _cleanup_empty_backup(game_dir: Path) -> None:
 
 def main(argv: Optional[List[str]] = None) -> int:
     if argv is None and len(sys.argv) == 1:
-        try:
-            from fg_slim.gui import launch_gui
-        except ImportError:  # left out of the ready-to-use zip
-            argv = ["--help"]
-        else:
-            launch_gui()
-            return 0
+        argv = ["--help"]
 
     p = argparse.ArgumentParser(description="FG-Slim: Steam Fighting Game Shrinker")
     p.add_argument("--version", action="version", version=__version__)

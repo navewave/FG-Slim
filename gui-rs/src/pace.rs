@@ -28,6 +28,8 @@ pub struct Pace {
     round_began: f64,
     /// A rough guess for what this game still needs after the current round.
     ahead: f64,
+    /// The game itself says how far all of its work is, so its speed can be trusted early.
+    sure: bool,
     /// When the run is expected to end, evened out so the text doesn't jump around.
     end: Option<f64>,
     asked: f64,
@@ -52,6 +54,7 @@ impl Pace {
             steps: 0,
             round_began: 0.0,
             ahead: 0.0,
+            sure: false,
             end: None,
             asked: 0.0,
         }
@@ -62,6 +65,12 @@ impl Pace {
             self.round_began = now;
         }
         (self.step, self.steps) = (step, steps);
+    }
+
+    /// How far the whole game is (0 to 1), going by how long each part takes.
+    pub fn whole(&mut self, part: f64, now: f64) {
+        self.step((part.clamp(0.0, 1.0) * 100_000.0) as u64, 100_000, now);
+        (self.ahead, self.sure) = (0.0, true);
     }
 
     pub fn ahead(&mut self, secs: f64) {
@@ -76,7 +85,7 @@ impl Pace {
         }
         self.index += 1;
         self.began = now;
-        (self.step, self.steps, self.round_began, self.ahead) = (0, 0, now, 0.0);
+        (self.step, self.steps, self.round_began, self.ahead, self.sure) = (0, 0, now, 0.0, false);
         secs
     }
 
@@ -101,7 +110,10 @@ impl Pace {
         };
         let old = whole.map(|s| s - (now - self.began)).filter(|s| *s > 0.0);
         match (live, old) {
-            (Some(l), Some(o)) => Some(l * part + o * (1.0 - part)),
+            (Some(l), Some(o)) => {
+                let trust = if self.sure { (part * 5.0).min(1.0) } else { part };
+                Some(l * trust + o * (1.0 - trust))
+            }
             // Longer than expected, or between two rounds: go by the rough guess for what is left.
             (l, o) => l.or(o).or((whole.is_some() || self.end.is_some()).then_some(self.ahead)),
         }
@@ -212,6 +224,18 @@ mod tests {
         p.ahead(30.0);
         p.step(50, 100, 10.0);
         assert!((all(&mut p, 10.0) - 40.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn a_slow_last_part_is_counted_from_the_start() {
+        // An earlier run was much shorter, because it had less to do.
+        let mut p = Pace::new(vec![(100.0, Some(60.0))]);
+        for t in 1..=300 {
+            p.whole(t as f64 / 600.0, t as f64);
+            p.left(t as f64);
+        }
+        let left = all(&mut p, 300.0);
+        assert!((left - 300.0).abs() < 5.0, "{left}");
     }
 
     #[test]

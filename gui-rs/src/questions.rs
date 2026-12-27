@@ -380,6 +380,11 @@ mod tests {
             ("Shrinks", "Fighter textures, stage textures, other files (no loss)".to_string()),
         ]);
         assert!(brief("sf6", [].iter()).is_empty());
+        let tekken = ["movies_story", "padding", "replaced"].map(opt);
+        assert_eq!(brief("tekken8", tekken.iter()), [(
+            "Removes",
+            "Single player, empty space in the game files, files left over from old updates".to_string(),
+        )]);
     }
 
     /// Every option of every game: (game, option, recommended).

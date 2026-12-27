@@ -1,7 +1,7 @@
 //! Saves pictures of the app by going through a list of steps, for checking the look.
 //!
 //! Only built with `--features shots`. FG_SHOTS names a file with one step per line:
-//! `size W H`, `btn Down`, `game ID`, `page games`, `hover X Y`, `wait MS` or `shot FILE.png`.
+//! `size W H`, `btn Down`, `game ID`, `page games`, `mouse`, `wait MS` or `shot FILE.png`.
 
 use crate::*;
 use std::time::Duration;
@@ -72,6 +72,17 @@ impl FgSlimApp {
                 nav::from_pad();
                 self.pressed.push(button(name));
                 wait = 40;
+            }
+            // Back to how it looks with a mouse, after `btn`.
+            ["mouse"] => {
+                let click = egui::Event::PointerButton {
+                    pos: egui::Pos2::ZERO,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                nav::read_keys(&mut egui::RawInput { events: vec![click], ..Default::default() });
+                wait = 250;
             }
             ["page", name] => {
                 let page = match *name {

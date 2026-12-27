@@ -153,6 +153,9 @@ pub struct Progress {
     /// How far those are, when that isn't simply `current` of `total`.
     #[serde(default)]
     pub part: Option<f64>,
+    /// How far the whole game is, if it can tell.
+    #[serde(default)]
+    pub whole: Option<f64>,
     #[serde(default)]
     pub done: Vec<String>,
 }

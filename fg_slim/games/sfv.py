@@ -230,7 +230,7 @@ def _rewrite(
         return False
 
     tmp = path.with_suffix(".pak.tmp")
-    changed = pak.rewrite(tmp, jobs, dropped, progress_cb)
+    changed = pak.rewrite(tmp, jobs, dropped, progress_cb, jobs)
     if not dropped and not changed:
         tmp.unlink()
         return False

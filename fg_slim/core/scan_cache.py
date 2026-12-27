@@ -40,7 +40,7 @@ def save(name: str, value: Any) -> None:
 
 
 # Core files that have no say in what a scan finds.
-_NOT_SCANNING = {"gentle.py", "steps.py", "library.py", "updates.py", "update_key.py", "copies.py", "history.py", "test_harness.py"}
+_NOT_SCANNING = {"gentle.py", "steps.py", "library.py", "updates.py", "update_key.py", "copies.py", "history.py"}
 
 
 def _code_files(mod: GameModule) -> List[Path]:

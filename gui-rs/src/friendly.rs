@@ -107,6 +107,8 @@ fn known(game_id: &str, opt_id: &str) -> Option<(&'static str, &'static str)> {
         (_, "partner_navi") => ("Partner commentary", "Your partner's commentary clips go silent."),
 
         // Same files, less space
+        (_, "padding") => ("Empty space in the game files", "Nothing is lost, and the game stays the same."),
+        (_, "replaced") => ("Files left over from old updates", "The game no longer reads these."),
         (_, "compact") => ("Pack files tighter", "Nothing is removed and the game looks and sounds the same."),
         ("bbtag", "compress_voices") => ("Smaller voice files", "Every line stays, stored the way the game stores its music. Hard to hear a difference."),
 

@@ -285,18 +285,6 @@ def _open_in_steam(action: str, app_id: str) -> None:
     subprocess.Popen(["cmd", "/c", "start", "", f"steam://{action}/{app_id}"], creationflags=flags)
 
 
-def steam_run(app_id: str) -> None:
-    _open_in_steam("run", app_id)
-
-
-def steam_install(app_id: str) -> None:
-    _open_in_steam("install", app_id)
-
-
-def steam_uninstall(app_id: str) -> None:
-    _open_in_steam("uninstall", app_id)
-
-
 def verify_in_steam(app_id: str) -> None:
     """Steam compares every file with the original and downloads the ones that differ."""
     _open_in_steam("validate", app_id)
