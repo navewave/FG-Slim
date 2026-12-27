@@ -7,6 +7,26 @@ from unittest import mock
 from fg_slim.core import scan_cache, steam
 
 
+class LaunchOptionTest(unittest.TestCase):
+    FLAG = "-fileopenlog"
+
+    def patched(self, inside):
+        text = '"UserLocalConfigStore"\n{\n"Software"\n{\n"Valve"\n{\n"Steam"\n{\n' + inside + "}\n}\n}\n}\n"
+        return steam._parse_apps_section_and_patch_vdf(text, "5", self.FLAG)
+
+    def test_only_the_whole_option_counts(self):
+        for inside in ("", '"apps"\n{\n}\n', '"apps"\n{\n"5"\n{\n"LaunchOptions"\t\t"-filelog"\n}\n}\n'):
+            text, changed = self.patched(inside)
+            self.assertTrue(changed, inside)
+            self.assertIn(self.FLAG, text)
+            self.assertEqual(text.count("{"), text.count("}"))
+            self.assertEqual(steam._parse_apps_section_and_patch_vdf(text, "5", self.FLAG), (text, False))
+
+    def test_a_file_without_a_place_for_it_is_not_done(self):
+        text = '"Other"\n{\n}\n'
+        self.assertEqual(steam._parse_apps_section_and_patch_vdf(text, "5", self.FLAG), (text, None))
+
+
 class LibraryFolderTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

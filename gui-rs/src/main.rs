@@ -641,7 +641,11 @@ impl FgSlimApp {
                 self.start(JobKind::RemoveCopy, plain(ids), &["--delete-backup"], ctx);
             }
             Act::SteamSetup(id) if !busy => {
-                let args = &["--apply-launch-options"];
+                let args: &[&str] = if backend::opened_from_steam() {
+                    &["--apply-launch-options", "--closing-app"]
+                } else {
+                    &["--apply-launch-options"]
+                };
                 self.start(JobKind::SteamSetup, plain(vec![id]), args, ctx);
             }
             Act::SetCopyFolder(pick) if !busy && !self.settings_busy => {
@@ -735,6 +739,12 @@ impl FgSlimApp {
                 BackendMsg::AllDone => {
                     if let Some(job) = self.job.take() {
                         let out = job.finish();
+                        if out.kind == JobKind::SteamSetup && out.failed() == 0 && backend::opened_from_steam() {
+                            // The rest happens once this window is gone.
+                            self.quitting = true;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            continue;
+                        }
                         if out.kind.in_background() {
                             self.note = Some(out.note());
                         } else {

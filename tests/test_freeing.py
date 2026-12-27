@@ -123,6 +123,27 @@ class LinuxSteamTest(unittest.TestCase):
             steam.apply_steam_launch_option("5", "-x")
         self.assertTrue(steam.has_steam_launch_option("5", "-x"))
 
+    def test_a_program_that_ended_is_not_running(self):
+        ended = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        self.addCleanup(ended.wait)
+        self.assertTrue(steam._program(str(ended.pid)))
+        ended.stdin.close()
+        os.waitid(os.P_PID, ended.pid, os.WEXITED | os.WNOWAIT)  # it stays listed until `wait`
+        self.assertTrue(Path(f"/proc/{ended.pid}").exists())
+        self.assertEqual(steam._program(str(ended.pid)), "")
+
+    def test_goes_on_without_steam(self):
+        with mock.patch.dict(os.environ, {"SteamGameId": "1", "LD_PRELOAD": "x", "DISPLAY": ":1"}), \
+                mock.patch("fg_slim.core.steam.subprocess.run") as run:
+            steam.finish_after_closing("gbvsr", 42)
+        line = run.call_args.args[0]
+        self.assertIn("--setenv=DISPLAY=:1", line)
+        self.assertNotIn("LD_PRELOAD", " ".join(line))
+        self.assertEqual(line[-2:], ["--finish-launch-options", "42"])
+        with mock.patch("fg_slim.core.steam.subprocess.run", side_effect=FileNotFoundError), \
+                self.assertRaisesRegex(RuntimeError, "app menu"):
+            steam.finish_after_closing("gbvsr", 42)
+
 
 if __name__ == "__main__":
     unittest.main()

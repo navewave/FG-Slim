@@ -25,6 +25,8 @@ from fg_slim.core.steam import (
     find_steam_cover_image,
     find_steam_header_image,
     find_steam_icon_image,
+    finish_after_closing,
+    finish_launch_option,
     has_steam_launch_option,
     remove_library,
     require_closed,
@@ -72,6 +74,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help="Auto-apply required Steam Launch Options (restarts Steam if running)",
     )
+    p.add_argument(
+        "--closing-app",
+        action="store_true",
+        help="With --apply-launch-options: the app closes afterwards, so this can go on without Steam",
+    )
+    p.add_argument("--finish-launch-options", type=int, metavar="PID", help=argparse.SUPPRESS)
+    p.add_argument("--gaming", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--options", type=str, default=None, help="Comma-separated option IDs (defaults to recommended)")
     p.add_argument("--no-backup", action="store_true", help="Do not keep backup files")
     p.add_argument("--json", action="store_true", help="Output machine-readable JSON / NDJSON")
@@ -214,6 +223,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"Unknown game ID: {args.game}")
         return 1
 
+    if args.finish_launch_options:
+        run = log.Run(f"{mod.name}: launch option in Steam")
+        try:
+            run.end(finish_launch_option(
+                mod.app_id, mod.launch_options_note, args.finish_launch_options, args.gaming))
+        except Exception as exc:
+            run.end(str(exc), exc)
+            return 1
+        return 0
+
     gdir = find_game_dir(mod.app_id, mod.dir_hints)
     if not gdir:
         if args.json:
@@ -240,7 +259,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             summary = "No launch options required for this game."
         else:
             try:
-                summary = apply_steam_launch_option(mod.app_id, mod.launch_options_note)
+                if args.closing_app:
+                    summary = finish_after_closing(mod.id, os.getppid())
+                else:
+                    summary = apply_steam_launch_option(mod.app_id, mod.launch_options_note)
             except Exception as exc:
                 if args.json:
                     print(json.dumps({"type": "error", "error": str(exc)}), flush=True)

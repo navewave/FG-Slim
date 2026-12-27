@@ -391,7 +391,7 @@ impl Outcome {
         if let Some(e) = self.games.iter().find_map(|g| g.error.as_ref()) {
             let what = match self.kind {
                 JobKind::RemoveCopy => "Couldn't remove everything. Close the game if it's running, then try again.",
-                JobKind::SteamSetup => "Steam wasn't changed. Close Steam yourself, then try again.",
+                JobKind::SteamSetup => "Steam wasn't changed.",
                 _ => "Couldn't open Steam. Start it yourself, then try again.",
             };
             return Note { text: format!("{what} ({})", e.trim_end_matches('.')), bad: true };

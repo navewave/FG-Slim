@@ -124,6 +124,19 @@ impl FgSlimApp {
                 act: Act::RemoveCopies(ids),
                 risky: true,
             },
+            Dialog::SteamSetup(id) if backend::opened_from_steam() => Question {
+                title: "Let FG-Slim restart Steam?".to_string(),
+                text: format!(
+                    "To add the setting for {}, FG-Slim and Steam close, and Steam opens again by itself. This \
+                     can take a minute, and in Gaming Mode the screen goes dark for a moment. Finish any \
+                     downloads first.",
+                    name(&id)
+                ),
+                no: "Not now",
+                yes: "Restart Steam",
+                act: Act::SteamSetup(id),
+                risky: false,
+            },
             Dialog::SteamSetup(id) => Question {
                 title: "Let FG-Slim restart Steam?".to_string(),
                 text: format!(

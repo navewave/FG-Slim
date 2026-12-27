@@ -413,8 +413,10 @@ def find_localconfig_vdfs() -> List[Path]:
     return []
 
 
-def _parse_apps_section_and_patch_vdf(text: str, app_id: str, flag: str) -> Tuple[str, bool]:
-    """Insert or append `flag` in LaunchOptions for `app_id` strictly inside Steam Apps section."""
+def _parse_apps_section_and_patch_vdf(text: str, app_id: str, flag: str) -> Tuple[str, Optional[bool]]:
+    """Insert or append `flag` in LaunchOptions for `app_id` strictly inside Steam Apps section.
+
+    Also returns whether that changed anything, or None if the file has no place for it."""
     eol = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines(keepends=True)
     out: List[str] = []
@@ -470,6 +472,17 @@ def _parse_apps_section_and_patch_vdf(text: str, app_id: str, flag: str) -> Tupl
                 seen_app_block = True
                 seen_launch_opts = True
                 changed = True
+            elif cur_path == _APPS_SECTION_PATH[:-1] and not seen_app_block:
+                # An account that hasn't kept anything about a game yet.
+                inner = raw_no_eol[: len(raw_no_eol) - len(raw_no_eol.lstrip(" \t"))] + "\t"
+                for depth, part in (
+                    (0, '"apps"'), (0, "{"), (1, f'"{app_id_str}"'), (1, "{"),
+                    (2, f'"LaunchOptions"\t\t"{flag}"'), (1, "}"), (0, "}"),
+                ):
+                    out.append(inner + "\t" * depth + part + eol)
+                seen_app_block = True
+                seen_launch_opts = True
+                changed = True
             if section_stack:
                 section_stack.pop()
             pending_key = None
@@ -502,34 +515,35 @@ def _parse_apps_section_and_patch_vdf(text: str, app_id: str, flag: str) -> Tupl
             in_multiline_quote = True
         out.append(line)
 
-    return ("".join(out) if changed else text), changed
+    return ("".join(out) if changed else text), (changed if seen_launch_opts else None)
 
 
 def has_steam_launch_option(app_id: str, flag: str) -> bool:
     """Return True if `flag` is already configured in Steam LaunchOptions for `app_id`."""
-    vdfs = find_localconfig_vdfs()
-    if not vdfs:
-        return False
-    for vdf in vdfs:
+    for vdf in find_localconfig_vdfs():
         try:
             txt = vdf.read_text(encoding="utf-8", errors="replace")
             _, changed = _parse_apps_section_and_patch_vdf(txt, app_id, flag)
-            if not changed:
+            if changed is False:
                 return True
         except OSError:
             continue
     return False
 
 
+def _program(pid: str) -> str:
+    """The name of a running program on Linux, or "". One that ended may stay listed for a while."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(errors="replace")
+    except OSError:
+        return ""
+    name, _, rest = stat.partition("(")[2].rpartition(")")
+    return "" if rest.split()[0] in "ZX" else name
+
+
 def _is_steam_running() -> bool:
     if sys.platform != "win32":
-        for comm in Path("/proc").glob("[0-9]*/comm"):
-            try:
-                if comm.read_text().strip() == "steam":
-                    return True
-            except OSError:
-                continue
-        return False
+        return any(_program(p) == "steam" for p in os.listdir("/proc") if p.isdigit())
     kwargs = {}
     if hasattr(subprocess, "CREATE_NO_WINDOW"):
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
@@ -543,25 +557,71 @@ def _is_steam_running() -> bool:
     return "steam.exe" in res.stdout.lower()
 
 
-def apply_steam_launch_option(app_id: str, flag: str, restart_steam: bool = True) -> str:
-    """Add `flag` to Steam LaunchOptions for `app_id`, gracefully restarting Steam if running."""
+def _opened_from_steam() -> bool:
+    """Whether closing Steam would close FG-Slim along with it. Only matters on Linux."""
+    return sys.platform != "win32" and bool(
+        os.environ.get("SteamGameId") or os.environ.get("GAMESCOPE_WAYLAND_DISPLAY")
+    )
+
+
+# What the desktop needs to show a program. The rest of what Steam sets is for games.
+_DESKTOP_VARS = (
+    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP",
+    "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "LANG", "PATH", "FG_SLIM_HOME", "PYTHONNOUSERSITE",
+)
+
+
+def finish_after_closing(game_id: str, app_pid: int) -> str:
+    """Has the system's own service manager run `main.py --finish-launch-options`, so it goes on
+    when FG-Slim and Steam close."""
+    main = Path(__file__).resolve().parents[2] / "main.py"
+    kept = [f"--setenv={v}={os.environ[v]}" for v in _DESKTOP_VARS if os.environ.get(v)]
+    gaming = ["--gaming"] if os.environ.get("GAMESCOPE_WAYLAND_DISPLAY") else []
+    command = [
+        # Steam is started from there, and has to stay open once the rest is done.
+        "systemd-run", "--user", "--collect", "--quiet", "--property=KillMode=process", *kept,
+        sys.executable, str(main), "--game", game_id, "--finish-launch-options", str(app_pid), *gaming,
+    ]
+    try:
+        subprocess.run(command, check=True, capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(
+            "FG-Slim was opened from Steam, and this system doesn't let it go on without it. "
+            "Open FG-Slim from the app menu instead"
+        ) from exc
+    return "Steam gets the setting as soon as FG-Slim is closed."
+
+
+def finish_launch_option(app_id: str, flag: str, app_pid: int, gaming: bool) -> str:
+    """The rest of it: waits for FG-Slim to close, then does what needs Steam closed."""
+    deadline = time.monotonic() + 30.0
+    while _program(str(app_pid)):
+        if time.monotonic() > deadline:
+            raise RuntimeError("FG-Slim didn't close, so Steam was left alone.")
+        time.sleep(0.2)
+    # Gaming Mode opens Steam again by itself.
+    return apply_steam_launch_option(app_id, flag, restart_steam=not gaming, on_its_own=True)
+
+
+def apply_steam_launch_option(app_id: str, flag: str, restart_steam: bool = True, on_its_own: bool = False) -> str:
+    """Add `flag` to Steam LaunchOptions for `app_id`, gracefully restarting Steam if running.
+
+    `on_its_own`: this doesn't depend on Steam, even if the settings around it look that way."""
     vdfs = find_localconfig_vdfs()
     if not vdfs:
         raise RuntimeError("Could not find Steam userdata localconfig.vdf.")
 
-    needs_patch = False
-    for vdf in vdfs:
-        txt = vdf.read_text(encoding="utf-8", errors="replace")
-        _, changed = _parse_apps_section_and_patch_vdf(txt, app_id, flag)
-        if changed:
-            needs_patch = True
-            break
-
-    if not needs_patch:
+    states = [
+        _parse_apps_section_and_patch_vdf(vdf.read_text(encoding="utf-8", errors="replace"), app_id, flag)[1]
+        for vdf in vdfs
+    ]
+    if not any(states):
+        if False not in states:
+            raise RuntimeError(f"Steam's settings file couldn't be read. Add {flag} to the game's Launch Options in Steam.")
         return f"Steam launch option '{flag}' is already configured."
 
     was_running = _is_steam_running()
-    if was_running and sys.platform != "win32" and (os.environ.get("SteamGameId") or os.environ.get("GAMESCOPE_WAYLAND_DISPLAY")):
+    if was_running and not on_its_own and _opened_from_steam():
         # Closing Steam would close FG-Slim along with it.
         raise RuntimeError(
             f"Steam has to close for this, and FG-Slim was opened from Steam. Open FG-Slim in Desktop "
@@ -582,7 +642,8 @@ def apply_steam_launch_option(app_id: str, flag: str, restart_steam: bool = True
         while time.monotonic() < deadline:
             if not _is_steam_running():
                 break
-            time.sleep(0.5)
+            # Gaming Mode opens Steam again soon after.
+            time.sleep(0.5 if sys.platform == "win32" else 0.05)
         else:
             raise RuntimeError(
                 "Steam didn't close in time. Close it yourself and try again."

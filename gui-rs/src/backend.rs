@@ -443,6 +443,14 @@ fn leave_steam(cmd: &mut Command) {
     }
 }
 
+/// Whether FG-Slim closes when Steam does. On Windows it never does.
+pub fn opened_from_steam() -> bool {
+    cfg!(not(windows))
+        && ["SteamGameId", "GAMESCOPE_WAYLAND_DISPLAY"]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()))
+}
+
 /// Opens a folder, a web page or something in Steam.
 pub fn open(what: &str) {
     let mut cmd = Command::new(if cfg!(windows) { "explorer" } else { "xdg-open" });
