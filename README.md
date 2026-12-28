@@ -78,7 +78,7 @@ You need Windows 10 or later. Nothing else has to be installed.
 > [!NOTE]
 > Windows may say it doesn't recognize FG-Slim, because the app isn't signed. Choose **More info**, then **Run anyway**.
 
-Granblue Fantasy Versus: Rising and The King of Fighters XV need the Steam launch option `-fileopenlog` once they're trimmed. FG-Slim can add it for you.
+Granblue Fantasy Versus: Rising and The King of Fighters XV need the Steam launch option `-fileopenlog` once they're trimmed. FG-Slim adds it at the end of a trim and restarts Steam once for that.
 
 ## Getting files back
 

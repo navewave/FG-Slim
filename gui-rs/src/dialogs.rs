@@ -124,31 +124,30 @@ impl FgSlimApp {
                 act: Act::RemoveCopies(ids),
                 risky: true,
             },
-            Dialog::SteamSetup(id) if backend::opened_from_steam() => Question {
-                title: "Let FG-Slim restart Steam?".to_string(),
-                text: format!(
-                    "To add the setting for {}, FG-Slim and Steam close, and Steam opens again by itself. This \
-                     can take a minute, and in Gaming Mode the screen goes dark for a moment. Finish any \
-                     downloads first.",
-                    name(&id)
-                ),
-                no: "Not now",
-                yes: "Restart Steam",
-                act: Act::SteamSetup(id),
-                risky: false,
-            },
-            Dialog::SteamSetup(id) => Question {
-                title: "Let FG-Slim restart Steam?".to_string(),
-                text: format!(
-                    "To add the setting for {}, Steam closes and opens again. Finish any downloads and quit \
-                     running games first.",
-                    name(&id)
-                ),
-                no: "Not now",
-                yes: "Restart Steam",
-                act: Act::SteamSetup(id),
-                risky: false,
-            },
+            Dialog::SteamSetup(ids) => {
+                let list: Vec<String> = ids.iter().map(|id| name(id)).collect();
+                let it = if ids.len() == 1 { "it" } else { "they" };
+                let needs = if ids.len() == 1 { "needs" } else { "need" };
+                let mut text = format!("{} {needs} a setting in Steam before {it} will start. ", names(&list));
+                text += if backend::opened_from_steam() {
+                    "To add it, FG-Slim and Steam close, and Steam opens again by itself. In Gaming Mode the \
+                     screen goes dark for a moment. Finish any downloads first."
+                } else {
+                    "To add it, Steam closes and opens again. Finish any downloads and quit running games first."
+                };
+                let after_trim = !self.steam_last.is_empty();
+                if after_trim {
+                    text += "\n\nIf you look at the results first, this happens when you close FG-Slim.";
+                }
+                Question {
+                    title: if after_trim { "Restart Steam to finish" } else { "Let FG-Slim restart Steam?" }.to_string(),
+                    text,
+                    no: if after_trim { "See the results" } else { "Not now" },
+                    yes: "Restart Steam",
+                    act: Act::SteamSetup(ids),
+                    risky: false,
+                }
+            }
             Dialog::NewVersion(new) => {
                 let notes = if new.notes.is_empty() { String::new() } else { format!("{}\n\n", new.notes) };
                 Question {
@@ -298,7 +297,15 @@ impl FgSlimApp {
         let y = side.bottom() - yes;
         let each = (side.width() - 10.0) / 2.0;
         let text = if count == 1 { "Close the game before you start." } else { "Close the games before you start." };
-        put(ui, pos2(side.left(), y - 26.0), Align2::LEFT_CENTER, text, body(sz(16.0, 18.0)), SOFT);
+        let mut text = text.to_string();
+        let steam = jobs.iter().filter_map(|(id, _)| view.find(id)).filter(|(g, _)| will_need_steam(g));
+        let steam: Vec<String> = steam.map(|(g, _)| g.name.clone()).collect();
+        if !steam.is_empty() {
+            let start = if steam.len() == 1 { "starts" } else { "start" };
+            text = format!("{text} Steam restarts once at the end, so {} {start} with the right setting.", names(&steam));
+        }
+        let text = wrap(ui, &text, body(sz(16.0, 18.0)), SOFT, side.width());
+        galley(ui, pos2(side.left(), y - 16.0 - text.size().y), text);
         let no = plain("Go back").key("B");
         if no.at(ui, Rect::from_min_size(pos2(side.left(), y), vec2(each, yes))) {
             self.dialog = None;

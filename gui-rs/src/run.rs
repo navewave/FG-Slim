@@ -309,12 +309,19 @@ impl FgSlimApp {
             self.what_now(ui, view, out, held);
         }
         // Trimmed games that won't start until Steam knows about the extra setting.
-        for r in out.games.iter().filter(|r| trim && r.error.is_none()) {
-            let Some((g, _)) = view.find(&r.id).filter(|(g, _)| needs_steam_setup(g)) else { continue };
-            let title = format!("One more step for {}", g.name);
-            let b = plain("Set it up").on(!self.busy());
-            if action(ui, &title, "It needs a Steam setting before it will start.", Some(b)) {
-                self.dialog = Some(Dialog::SteamSetup(g.id.clone()));
+        let ok = out.games.iter().filter(|r| trim && r.error.is_none());
+        let steam: Vec<_> = ok.filter_map(|r| view.find(&r.id)).filter(|(g, _)| needs_steam_setup(g)).collect();
+        if !steam.is_empty() {
+            let list: Vec<String> = steam.iter().map(|(g, _)| g.name.clone()).collect();
+            let running = self.job.as_ref().is_some_and(|j| j.kind == JobKind::SteamSetup);
+            if running {
+                action(ui, "Steam is restarting", &format!("That adds the setting {} can't start without.", names(&list)), None);
+            } else {
+                let text = format!("{} won't start before that.", names(&list));
+                let b = plain("Restart Steam").on(!self.busy() || !self.steam_last.is_empty());
+                if action(ui, "Steam has to restart once", &text, Some(b)) {
+                    self.dialog = Some(Dialog::SteamSetup(steam.iter().map(|(g, _)| g.id.clone()).collect()));
+                }
             }
         }
 

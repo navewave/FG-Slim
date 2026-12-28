@@ -401,7 +401,7 @@ impl Outcome {
                 format!("{} safety copies removed. You freed {}.", self.games.len(), size(self.freed()))
             }
             JobKind::RemoveCopy => format!("Safety copy removed. You freed {}.", size(self.freed())),
-            JobKind::SteamSetup => format!("Steam is ready. {name} now starts with the right setting."),
+            JobKind::SteamSetup => "Steam is ready. Everything you trimmed starts with the right setting.".to_string(),
             _ => format!("Steam is checking {name} and downloads what's missing. Once it's done, press Check again."),
         };
         Note { text, bad: false }

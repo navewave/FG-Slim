@@ -364,9 +364,9 @@ impl FgSlimApp {
         }
         ui.add_space(26.0);
         if needs_steam_setup(g) {
-            let text = "Once trimmed, this game only starts with one extra launch option in Steam. FG-Slim can add it for you.";
-            if action(ui, "Needs a Steam setting", text, Some(plain("Set it up").on(!self.busy()))) {
-                self.dialog = Some(Dialog::SteamSetup(g.id.clone()));
+            let text = "This trimmed game won't start until Steam has one extra setting. FG-Slim adds it for you.";
+            if action(ui, "Steam has to restart once", text, Some(plain("Restart Steam").on(!self.busy()))) {
+                self.dialog = Some(Dialog::SteamSetup(vec![g.id.clone()]));
             }
         }
         if g.missing_dll {

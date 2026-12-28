@@ -118,10 +118,24 @@ class LinuxSteamTest(unittest.TestCase):
         config.write_text('"UserLocalConfigStore"\n{\n"Software"\n{\n"Valve"\n{\n"Steam"\n{\n"apps"\n{\n}\n}\n}\n}\n}\n')
         with mock.patch("fg_slim.core.steam._is_steam_running", return_value=True), \
                 mock.patch.dict(os.environ, {"SteamGameId": "1"}), self.assertRaisesRegex(RuntimeError, "Desktop"):
-            steam.apply_steam_launch_option("5", "-x")
+            steam.apply_steam_launch_options([("5", "-x")])
         with mock.patch("fg_slim.core.steam._is_steam_running", return_value=False):
-            steam.apply_steam_launch_option("5", "-x")
+            steam.apply_steam_launch_options([("5", "-x"), ("6", "-y")])
         self.assertTrue(steam.has_steam_launch_option("5", "-x"))
+        self.assertTrue(steam.has_steam_launch_option("6", "-y"))
+        self.assertFalse(steam.has_steam_launch_option("6", "-x"))
+
+    def test_steam_stays_open_while_a_game_runs(self):
+        config = self.steam / "userdata/1/config/localconfig.vdf"
+        config.parent.mkdir(parents=True)
+        config.write_text('"UserLocalConfigStore"\n{\n"Software"\n{\n"Valve"\n{\n"Steam"\n{\n}\n}\n}\n}\n')
+        with mock.patch("fg_slim.core.steam._is_steam_running", return_value=True), \
+                mock.patch("fg_slim.core.steam._opened_from_steam", return_value=False), \
+                mock.patch("fg_slim.core.steam._game_running", return_value=True), \
+                mock.patch("fg_slim.core.steam._start_steam") as start, \
+                self.assertRaisesRegex(RuntimeError, "running"):
+            steam.apply_steam_launch_options([("5", "-x")])
+        start.assert_not_called()
 
     def test_a_program_that_ended_is_not_running(self):
         ended = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
@@ -135,14 +149,14 @@ class LinuxSteamTest(unittest.TestCase):
     def test_goes_on_without_steam(self):
         with mock.patch.dict(os.environ, {"SteamGameId": "1", "LD_PRELOAD": "x", "DISPLAY": ":1"}), \
                 mock.patch("fg_slim.core.steam.subprocess.run") as run:
-            steam.finish_after_closing("gbvsr", 42)
+            steam.finish_after_closing(["gbvsr", "kofxv"], 42)
         line = run.call_args.args[0]
         self.assertIn("--setenv=DISPLAY=:1", line)
         self.assertNotIn("LD_PRELOAD", " ".join(line))
-        self.assertEqual(line[-2:], ["--finish-launch-options", "42"])
+        self.assertEqual(line[-6:], ["--game", "gbvsr", "--also", "kofxv", "--finish-launch-options", "42"])
         with mock.patch("fg_slim.core.steam.subprocess.run", side_effect=FileNotFoundError), \
                 self.assertRaisesRegex(RuntimeError, "app menu"):
-            steam.finish_after_closing("gbvsr", 42)
+            steam.finish_after_closing(["gbvsr", "kofxv"], 42)
 
 
 if __name__ == "__main__":

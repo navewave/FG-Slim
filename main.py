@@ -20,13 +20,13 @@ from fg_slim.core.base import GameModule
 from fg_slim.core.library import backup_info, game_size, update_info
 from fg_slim.core.steam import (
     add_library,
-    apply_steam_launch_option,
+    apply_steam_launch_options,
     find_game_dir,
     find_steam_cover_image,
     find_steam_header_image,
     find_steam_icon_image,
     finish_after_closing,
-    finish_launch_option,
+    finish_launch_options,
     has_steam_launch_option,
     remove_library,
     require_closed,
@@ -74,6 +74,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help="Auto-apply required Steam Launch Options (restarts Steam if running)",
     )
+    p.add_argument("--also", metavar="GAMES", default="", help="With --apply-launch-options: more games, separated by commas")
     p.add_argument(
         "--closing-app",
         action="store_true",
@@ -223,11 +224,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"Unknown game ID: {args.game}")
         return 1
 
+    more = args.also.split(",")
+    needing = [m for m in (mod, *(m for m in ALL_MODULES if m.id in more and m is not mod)) if m.launch_options_note]
+    wanted = [(m.app_id, m.launch_options_note) for m in needing]
+
     if args.finish_launch_options:
-        run = log.Run(f"{mod.name}: launch option in Steam")
+        run = log.Run(f"{', '.join(m.name for m in needing)}: launch option in Steam")
         try:
-            run.end(finish_launch_option(
-                mod.app_id, mod.launch_options_note, args.finish_launch_options, args.gaming))
+            run.end(finish_launch_options(wanted, args.finish_launch_options, args.gaming))
         except Exception as exc:
             run.end(str(exc), exc)
             return 1
@@ -255,14 +259,14 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.apply_launch_options:
         has_bak, bak_bytes = backup_info(mod, gdir)
-        if not mod.launch_options_note:
+        if not wanted:
             summary = "No launch options required for this game."
         else:
             try:
                 if args.closing_app:
-                    summary = finish_after_closing(mod.id, os.getppid())
+                    summary = finish_after_closing([m.id for m in needing], os.getppid())
                 else:
-                    summary = apply_steam_launch_option(mod.app_id, mod.launch_options_note)
+                    summary = apply_steam_launch_options(wanted)
             except Exception as exc:
                 if args.json:
                     print(json.dumps({"type": "error", "error": str(exc)}), flush=True)

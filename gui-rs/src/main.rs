@@ -68,7 +68,8 @@ pub enum Dialog {
     Redownload(String),
     RemoveCopy(String),
     RemoveAllCopies(Vec<String>),
-    SteamSetup(String),
+    /// The trimmed games that need it.
+    SteamSetup(Vec<String>),
     /// A new version is out.
     NewVersion(NewApp),
     /// It is being downloaded and put in place.
@@ -84,7 +85,7 @@ pub enum Act {
     Undo(String),
     Redownload(String),
     RemoveCopies(Vec<String>),
-    SteamSetup(String),
+    SteamSetup(Vec<String>),
     /// True opens Windows' folder window, false goes back to the default place.
     SetCopyFolder(bool),
     AddGameFolder,
@@ -117,8 +118,26 @@ pub fn installed(g: &GameFull) -> bool {
     g.installed && g.total_bytes >= REAL_INSTALL_BYTES
 }
 
+/// Trimmed, but it won't start until Steam knows about an extra launch option.
 pub fn needs_steam_setup(g: &GameFull) -> bool {
-    installed(g) && !g.launch_options_note.is_empty() && !g.launch_options_applied
+    installed(g) && will_need_steam(g) && trimmed_before(g) && !g.updated
+}
+
+/// Steam has to restart once after this game is trimmed.
+pub fn will_need_steam(g: &GameFull) -> bool {
+    !g.launch_options_note.is_empty() && !g.launch_options_applied
+}
+
+fn trimmed_before(g: &GameFull) -> bool {
+    !g.last_options.is_empty() || g.was_bytes > 0 || copy_works(g) || g.options.is_empty()
+}
+
+/// "A", "A and B" or "A, B and C".
+pub fn names(list: &[String]) -> String {
+    match list {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => list.concat(),
+    }
 }
 
 /// What the player's answers remove from this game.
@@ -198,8 +217,7 @@ pub fn group(g: &GameFull, answers: &Answers) -> Group {
     if again(g, answers).is_some() {
         return Group::Updated;
     }
-    let before = !g.last_options.is_empty() || g.was_bytes > 0 || copy_works(g) || g.options.is_empty();
-    if before && gain(g, &preset(g, answers)) < WORTH_IT_BYTES {
+    if trimmed_before(g) && gain(g, &preset(g, answers)) < WORTH_IT_BYTES {
         Group::Trimmed
     } else {
         Group::Ready
@@ -344,6 +362,11 @@ pub struct FgSlimApp {
     auto_checked: bool,
     /// A new version to ask about once nothing else is going on.
     offer: Option<NewApp>,
+    /// Games trimmed just now that need Steam to restart. FG-Slim was opened from Steam and closes
+    /// for that, so it happens at the latest when FG-Slim is closed.
+    pub steam_last: Vec<String>,
+    /// Asked about games from earlier that still need it. Once each time FG-Slim opens.
+    steam_asked: bool,
     /// How much of the new version is there, out of how much.
     pub fetched: (u64, u64),
     /// Set to stop the download of a new version. There while one is going on.
@@ -411,6 +434,8 @@ impl FgSlimApp {
             quiet_check: false,
             auto_checked: false,
             offer: None,
+            steam_last: Vec::new(),
+            steam_asked: false,
             fetched: (0, 0),
             stop_update: None,
             job: None,
@@ -620,6 +645,17 @@ impl FgSlimApp {
         spawn_work(work, self.tx.clone(), ctx.clone());
     }
 
+    /// Adds the launch options, for all these games at once. Steam restarts for it.
+    fn set_up_steam(&mut self, ids: &[String], ctx: &egui::Context) {
+        let Some((first, more)) = ids.split_first() else { return };
+        let more = more.join(",");
+        let mut args = vec!["--apply-launch-options", "--also", &more];
+        if backend::opened_from_steam() {
+            args.push("--closing-app");
+        }
+        self.start(JobKind::SteamSetup, vec![(first.clone(), Vec::new())], &args, ctx);
+    }
+
     fn run(&mut self, act: Act, ctx: &egui::Context) {
         // Never start a second operation while one is running.
         let busy = self.busy();
@@ -640,13 +676,9 @@ impl FgSlimApp {
             Act::RemoveCopies(ids) if !busy => {
                 self.start(JobKind::RemoveCopy, plain(ids), &["--delete-backup"], ctx);
             }
-            Act::SteamSetup(id) if !busy => {
-                let args: &[&str] = if backend::opened_from_steam() {
-                    &["--apply-launch-options", "--closing-app"]
-                } else {
-                    &["--apply-launch-options"]
-                };
-                self.start(JobKind::SteamSetup, plain(vec![id]), args, ctx);
+            // A check of the games doesn't matter when FG-Slim closes anyway.
+            Act::SteamSetup(ids) if !busy || (self.job.is_none() && !self.steam_last.is_empty()) => {
+                self.set_up_steam(&ids, ctx);
             }
             Act::SetCopyFolder(pick) if !busy && !self.settings_busy => {
                 self.settings_busy = true;
@@ -739,18 +771,37 @@ impl FgSlimApp {
                 BackendMsg::AllDone => {
                     if let Some(job) = self.job.take() {
                         let out = job.finish();
-                        if out.kind == JobKind::SteamSetup && out.failed() == 0 && backend::opened_from_steam() {
-                            // The rest happens once this window is gone.
-                            self.quitting = true;
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            continue;
+                        if out.kind == JobKind::SteamSetup && backend::opened_from_steam() {
+                            // If it didn't work, closing FG-Slim has to work without it.
+                            self.steam_last.clear();
+                            if out.failed() == 0 {
+                                // The rest happens once this window is gone.
+                                self.quitting = true;
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                continue;
+                            }
                         }
+                        let trimmed = out.games.iter().filter(|r| out.kind == JobKind::Slim && r.error.is_none());
+                        let steam: Vec<String> = trimmed
+                            .filter(|r| self.games.iter().any(|g| g.id == r.id && needs_steam_setup(g)))
+                            .map(|r| r.id.clone())
+                            .collect();
                         if out.kind.in_background() {
                             self.note = Some(out.note());
                         } else {
                             self.outcome = Some(out);
                             self.sel = None;
                             self.fresh = true;
+                        }
+                        if !steam.is_empty() {
+                            self.steam_asked = true;
+                            if !backend::opened_from_steam() {
+                                // Part of the trim. The games are checked again after it.
+                                self.set_up_steam(&steam, ctx);
+                                continue;
+                            }
+                            self.steam_last = steam.clone();
+                            self.dialog = Some(Dialog::SteamSetup(steam));
                         }
                     }
                     // Finds what is left to trim now. Nobody has to wait for that.
@@ -871,7 +922,22 @@ impl eframe::App for FgSlimApp {
             self.dialog = None;
         }
 
+        if ctx.input(|i| i.viewport().close_requested()) && !self.steam_last.is_empty() && !self.quitting && self.job.is_none() {
+            // The trim isn't finished without this. FG-Slim closes right after.
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            let ids = self.steam_last.clone();
+            self.set_up_steam(&ids, ctx);
+        }
+
         // Never in the middle of something else.
+        if self.checked_at.is_some() && self.dialog.is_none() && self.outcome.is_none() && !self.busy()
+            && !std::mem::replace(&mut self.steam_asked, true)
+        {
+            let ids: Vec<_> = self.games.iter().filter(|g| needs_steam_setup(g)).map(|g| g.id.clone()).collect();
+            if !ids.is_empty() {
+                self.dialog = Some(Dialog::SteamSetup(ids));
+            }
+        }
         if self.offer.is_some() && self.dialog.is_none() && self.outcome.is_none() && !self.busy() {
             self.dialog = self.offer.take().map(Dialog::NewVersion);
         }
@@ -988,6 +1054,26 @@ mod tests {
         assert_eq!(group(&g, &no_music), Group::Ready);
         g.installed = false;
         assert_eq!(group(&g, &a), Group::Absent);
+    }
+
+    #[test]
+    fn only_trimmed_games_need_steam() {
+        let mut g = game(&[("story", 5, true)]);
+        g.launch_options_note = "-x".into();
+        assert!(will_need_steam(&g) && !needs_steam_setup(&g));
+        g.last_options = vec!["story".into()];
+        assert!(needs_steam_setup(&g));
+        // Steam put the original files back.
+        g.updated = true;
+        assert!(!needs_steam_setup(&g));
+        (g.updated, g.launch_options_applied) = (false, true);
+        assert!(!needs_steam_setup(&g));
+    }
+
+    #[test]
+    fn names_read_like_a_sentence() {
+        let list = |n: usize| ["A", "B", "C"][..n].iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!([1, 2, 3].map(|n| names(&list(n))), ["A", "A and B", "A, B and C"]);
     }
 
     #[test]
