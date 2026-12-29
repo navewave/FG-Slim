@@ -1,11 +1,9 @@
 #!/bin/bash
-# Installs FG-Slim for the current user. No root needed.
-# tools/build_release.py fills in the version, address and checksum.
+# Installs the latest FG-Slim for the current user. No root needed.
+# FG-Slim-Linux-SteamDeck-Installer.desktop downloads and runs this.
 set -euo pipefail
 
-version="@VERSION@"
-url="@URL@"
-sha256="@SHA256@"
+releases="https://github.com/navewave/FG-Slim/releases"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 home="$data/FG-Slim"
 app="$home/app"
@@ -19,10 +17,17 @@ for pid in $(pgrep -x FG-Slim || true); do
     [ "$(readlink "/proc/$pid/exe")" != "$app/FG-Slim" ] || stop "it is open. Close it and try again."
 done
 
+# The list that updates use has the name and checksum of the newest version.
+list="$(curl -fsSL "$releases/latest/download/update.json")" || stop "GitHub can't be reached."
+part="${list#*app_linux}"
+value() { grep -oP "^[^}]*?\\\\\"$1\\\\\": \\\\\"\K[\w.-]+" <<<"$part" || true; }
+version="$(value version)" tag="$(value tag)" file="$(value file)" sha256="$(value sha256)"
+[ -n "$version" ] && [ -n "$tag" ] && [ -n "$file" ] && [ -n "$sha256" ] || stop "the download list can't be read."
+
 rm -rf "$new"
 mkdir -p "$new"
 echo "Downloading FG-Slim $version"
-curl -fL --progress-bar -o "$home/download" "$url" || stop "the download failed."
+curl -fL --progress-bar -o "$home/download" "$releases/download/$tag/$file" || stop "the download failed."
 echo "$sha256  $home/download" | sha256sum --check --quiet >/dev/null 2>&1 || stop "the download is damaged. Try again."
 
 echo "Installing"

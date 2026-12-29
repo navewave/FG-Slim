@@ -1,4 +1,4 @@
-"""Builds the app for Linux and the Steam Deck: dist/FG-Slim-<version>-Linux.tar.gz.
+"""Builds the app for Linux and the Steam Deck: dist/FG-Slim-Linux-SteamDeck-Portable.tar.gz.
 
 Run on Linux, before tools/build_release.py on Windows, with a Python from python-build-standalone
 (github.com/astral-sh) that has the packages in build_release.PACKAGES. That Python goes along.
@@ -87,7 +87,7 @@ def main() -> None:
     # File managers don't show what is listed here, so only what matters to people is left.
     shown = {"FG-Slim", "READ ME.txt"}
     b.add(".hidden", "".join(f"{n}\n" for n in sorted({f.split("/")[0] for f in b.files} - shown)).encode())
-    out = ROOT / "dist" / release.linux_name(version)
+    out = ROOT / "dist" / release.LINUX_PORTABLE
     write_tar(out, b)
     print(f"{out}  {out.stat().st_size / 1e6:.1f} MB")
 

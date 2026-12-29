@@ -71,8 +71,8 @@ Requires Windows 10 or later, or a Steam Deck or 64-bit Linux PC.
 
    | System | Installer | Portable |
    |---|---|---|
-   | Windows | Open the file ending in `Setup.exe` | Extract the `Portable.zip` and open `FG-Slim.exe` |
-   | Steam Deck and Linux | Open the file ending in `Linux-Setup.desktop` and confirm | Extract the `Linux.tar.gz` and open `FG-Slim` |
+   | Windows | Open `FG-Slim-Windows-Installer.exe` | Extract `FG-Slim-Windows-Portable.zip` and open `FG-Slim.exe` |
+   | Steam Deck and Linux | Open `FG-Slim-Linux-SteamDeck-Installer.desktop` and confirm | Extract `FG-Slim-Linux-SteamDeck-Portable.tar.gz` and open `FG-Slim` |
 
 2. **Close your games** and open FG-Slim.
 3. **Choose what to keep.** Pick a game on the left to change only that one.

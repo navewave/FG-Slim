@@ -23,7 +23,7 @@ SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
 OutputDir={#Out}
-OutputBaseFilename=FG-Slim-{#Version}-Setup
+OutputBaseFilename=FG-Slim-Windows-Installer
 
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked

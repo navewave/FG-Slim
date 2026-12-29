@@ -3,8 +3,8 @@ own, and the signed list that tells installed copies about both.
 
 Run with: python tools/build_release.py
 For new game scripts only: python tools/build_release.py --scripts-only
-The app for Linux is made first, on Linux, with tools/build_linux.py. When the one for this
-version is in dist, the signed list has it too, and the Linux installer is made for it.
+The app for Linux is made first, on Linux, with tools/build_linux.py. When it is in dist, the
+signed list has it too.
 The Windows installer needs Inno Setup 6 (jrsoftware.org).
 Raise the version in gui-rs/Cargo.toml (app) or fg_slim/__init__.py (scripts) first.
 
@@ -106,8 +106,11 @@ def app_version() -> str:
     return re.search(r'^version = "(.+?)"', (GUI / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
 
 
-def linux_name(version: str) -> str:
-    return f"FG-Slim-{version}-Linux.tar.gz"
+# What people download. The version is in the title of the release.
+WINDOWS_INSTALLER = "FG-Slim-Windows-Installer.exe"
+WINDOWS_PORTABLE = "FG-Slim-Windows-Portable.zip"
+LINUX_INSTALLER = "FG-Slim-Linux-SteamDeck-Installer.desktop"
+LINUX_PORTABLE = "FG-Slim-Linux-SteamDeck-Portable.tar.gz"
 
 
 def inno_setup() -> Path:
@@ -126,21 +129,7 @@ def windows_installer(version: str, files: Dict[str, bytes], dist: Path) -> Path
             to.write_bytes(data)
         run(str(inno_setup()), "/Qp", f"/DVersion={version}", f"/DFiles={tmp}", f"/DOut={dist}",
             str(ROOT / "installer" / "windows.iss"))
-    return dist / f"FG-Slim-{version}-Setup.exe"
-
-
-def linux_installer(version: str, tag: str, app: Path, dist: Path) -> List[Path]:
-    """A file to open on the desktop, and the script it downloads and runs."""
-    script, opens = dist / f"FG-Slim-{version}-Linux-install.sh", dist / f"FG-Slim-{version}-Linux-Setup.desktop"
-    url = f"{updates.RELEASES}/download/{tag}"
-    values = {"VERSION": version, "URL": f"{url}/{app.name}", "SCRIPT": f"{url}/{script.name}",
-              "SHA256": hashlib.sha256(app.read_bytes()).hexdigest()}
-    for source, to in (("linux.sh", script), ("linux.desktop", opens)):
-        text = (ROOT / "installer" / source).read_text(encoding="utf-8")
-        for name, value in values.items():
-            text = text.replace(f"@{name}@", value)
-        to.write_bytes(text.encode())
-    return [opens, script]
+    return dist / WINDOWS_INSTALLER
 
 
 def cargo_build(folder: Path, made: str) -> bytes:
@@ -321,8 +310,10 @@ def main() -> None:
         pack.add(name, data)
     made = []
     out = dist / f"FG-Slim-scripts-{__version__}.zip"
-    entry = listed(__version__, tag, out, write_zip(out, "scripts", pack.files), needs_app=NEEDS_APP)
-    made.append(out)
+    entry = listed(__version__, tag, out, write_zip(out, "scripts", pack.files),
+                   needs_app=NEEDS_APP if args.scripts_only else version)
+    if args.scripts_only:  # otherwise they come with the app, and nobody downloads them on their own
+        made.append(out)
 
     if args.scripts_only:
         apps = {name: e for name, e in updates.read_list(list_file.read_bytes()).items() if name != "scripts"}
@@ -334,13 +325,15 @@ def main() -> None:
         check_imports(b, "python/python.exe")
         b.add("licenses/rust-packages.txt", rust_licenses(GUI).encode())
         b.add("READ ME.txt", READ_ME.format(version=version).replace("\n", "\r\n").encode())
-        out = dist / f"FG-Slim-{version}-Portable.zip"
+        out = dist / WINDOWS_PORTABLE
         apps = {"app": listed(version, tag, out, write_zip(out, "FG-Slim", b.files), notes=args.notes)}
         made += [windows_installer(version, b.files, dist), out]
-        linux = dist / linux_name(version)
+        linux = dist / LINUX_PORTABLE
         if linux.is_file():
             apps["app_linux"] = listed(version, tag, linux, linux.read_bytes(), notes=args.notes)
-            made += [linux, *linux_installer(version, tag, linux, dist)]
+            opens = dist / LINUX_INSTALLER
+            opens.write_bytes((ROOT / "installer" / "linux.desktop").read_bytes().replace(b"\r\n", b"\n"))
+            made += [linux, opens]
         else:
             print("Without an app for Linux: run tools/build_linux.py there first.")
     if signed:
