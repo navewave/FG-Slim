@@ -67,8 +67,14 @@ These sizes include optional cuts, such as softer textures and, in some games, n
 
 Requires Windows 10 or later, or a Steam Deck or 64-bit Linux PC.
 
-1. **[Download the latest release](https://github.com/navewave/FG-Slim/releases/latest)** for your system and extract the whole folder.
-2. **Close your games** and open `FG-Slim.exe`, or `FG-Slim` on Linux.
+1. **[Download the latest release](https://github.com/navewave/FG-Slim/releases/latest)** and install it:
+
+   | System | Installer | Portable |
+   |---|---|---|
+   | Windows | Open the file ending in `Setup.exe` | Extract the `Portable.zip` and open `FG-Slim.exe` |
+   | Steam Deck and Linux | Open the file ending in `Linux-Setup.desktop` and confirm | Extract the `Linux.tar.gz` and open `FG-Slim` |
+
+2. **Close your games** and open FG-Slim.
 3. **Choose what to keep.** Pick a game on the left to change only that one.
 4. **Press Review** and check the list.
 5. **Choose what happens to the old files:** free the space right away, or keep a safety copy first.
@@ -78,7 +84,7 @@ Requires Windows 10 or later, or a Steam Deck or 64-bit Linux PC.
 > [!NOTE]
 > If Windows SmartScreen appears, choose **More info**, then **Run anyway**. The app isn't code-signed.
 
-On a Steam Deck, open FG-Slim in Desktop Mode first. To use it in Gaming Mode, right-click it in the app menu and choose **Add to Steam**.
+On a Steam Deck, install FG-Slim in Desktop Mode. To use it in Gaming Mode, right-click it in the app menu and choose **Add to Steam**.
 
 Granblue Fantasy Versus: Rising and The King of Fighters XV need the Steam launch option `-fileopenlog` once they're trimmed. FG-Slim adds it and restarts Steam the first time.
 
@@ -142,7 +148,7 @@ No. It only changes the games you have installed.
 <details>
 <summary><b>Does it work on Steam Deck or Linux?</b></summary>
 
-Yes. Download the Linux file from the release page.
+Yes. See [How to use](#how-to-use).
 </details>
 
 ## Build it yourself

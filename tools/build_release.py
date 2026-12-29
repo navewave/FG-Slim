@@ -1,10 +1,11 @@
-"""Builds a release: dist/FG-Slim-<version>.zip with Python included, the game scripts on their
+"""Builds a release: the installer and the portable zip with Python included, the game scripts on their
 own, and the signed list that tells installed copies about both.
 
 Run with: python tools/build_release.py
 For new game scripts only: python tools/build_release.py --scripts-only
 The app for Linux is made first, on Linux, with tools/build_linux.py. When the one for this
-version is in dist, the signed list has it too.
+version is in dist, the signed list has it too, and the Linux installer is made for it.
+The Windows installer needs Inno Setup 6 (jrsoftware.org).
 Raise the version in gui-rs/Cargo.toml (app) or fg_slim/__init__.py (scripts) first.
 
 Python and its packages are taken from the Python that runs this script. The zip is not
@@ -106,7 +107,40 @@ def app_version() -> str:
 
 
 def linux_name(version: str) -> str:
-    return f"FG-Slim-{version}-linux.tar.gz"
+    return f"FG-Slim-{version}-Linux.tar.gz"
+
+
+def inno_setup() -> Path:
+    for base in ("LOCALAPPDATA", "ProgramFiles(x86)", "ProgramFiles"):
+        folder = Path(os.environ.get(base, ""), "Programs" if base == "LOCALAPPDATA" else "", "Inno Setup 6")
+        if (folder / "ISCC.exe").is_file():
+            return folder / "ISCC.exe"
+    raise SystemExit("Not built: the installer needs Inno Setup 6 (jrsoftware.org).")
+
+
+def windows_installer(version: str, files: Dict[str, bytes], dist: Path) -> Path:
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, data in files.items():
+            to = Path(tmp, name)
+            to.parent.mkdir(parents=True, exist_ok=True)
+            to.write_bytes(data)
+        run(str(inno_setup()), "/Qp", f"/DVersion={version}", f"/DFiles={tmp}", f"/DOut={dist}",
+            str(ROOT / "installer" / "windows.iss"))
+    return dist / f"FG-Slim-{version}-Setup.exe"
+
+
+def linux_installer(version: str, tag: str, app: Path, dist: Path) -> List[Path]:
+    """A file to open on the desktop, and the script it downloads and runs."""
+    script, opens = dist / f"FG-Slim-{version}-Linux-install.sh", dist / f"FG-Slim-{version}-Linux-Setup.desktop"
+    url = f"{updates.RELEASES}/download/{tag}"
+    values = {"VERSION": version, "URL": f"{url}/{app.name}", "SCRIPT": f"{url}/{script.name}",
+              "SHA256": hashlib.sha256(app.read_bytes()).hexdigest()}
+    for source, to in (("linux.sh", script), ("linux.desktop", opens)):
+        text = (ROOT / "installer" / source).read_text(encoding="utf-8")
+        for name, value in values.items():
+            text = text.replace(f"@{name}@", value)
+        to.write_bytes(text.encode())
+    return [opens, script]
 
 
 def cargo_build(folder: Path, made: str) -> bytes:
@@ -300,13 +334,13 @@ def main() -> None:
         check_imports(b, "python/python.exe")
         b.add("licenses/rust-packages.txt", rust_licenses(GUI).encode())
         b.add("READ ME.txt", READ_ME.format(version=version).replace("\n", "\r\n").encode())
-        out = dist / f"FG-Slim-{version}.zip"
+        out = dist / f"FG-Slim-{version}-Portable.zip"
         apps = {"app": listed(version, tag, out, write_zip(out, "FG-Slim", b.files), notes=args.notes)}
-        made.append(out)
+        made += [windows_installer(version, b.files, dist), out]
         linux = dist / linux_name(version)
         if linux.is_file():
             apps["app_linux"] = listed(version, tag, linux, linux.read_bytes(), notes=args.notes)
-            made.append(linux)
+            made += [linux, *linux_installer(version, tag, linux, dist)]
         else:
             print("Without an app for Linux: run tools/build_linux.py there first.")
     if signed:

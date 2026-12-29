@@ -35,6 +35,11 @@ fn entry(exe: &Path, picture: &Path) -> String {
     )
 }
 
+/// The installer puts a script next to the program that removes it again.
+fn uninstaller(exe: &Path) -> Option<PathBuf> {
+    Some(exe.parent()?.join("uninstall.sh")).filter(|p| p.is_file())
+}
+
 /// The same entry in FG-Slim's own folder, where the program itself can't show an icon.
 fn add_launcher(exe: &Path, text: &str) -> Option<()> {
     let file = exe.parent()?.join("Open FG-Slim.desktop");
@@ -53,12 +58,17 @@ pub fn add(exe: &Path) -> Option<()> {
     let menu = base.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))?.join("applications");
     let file = menu.join(format!("{APP_ID}.desktop"));
     let picture = backend::data_dir()?.join("icon.png");
-    let text = entry(exe, &picture);
+    let mut text = entry(exe, &picture);
     if !picture.is_file() {
         fs::create_dir_all(picture.parent()?).ok()?;
         image::save_buffer(&picture, &icon::draw(256), 256, 256, image::ExtendedColorType::Rgba8).ok()?;
     }
-    add_launcher(exe, &text);
+    if let Some(script) = uninstaller(exe) {
+        text = text.replacen("\nIcon=", "\nActions=uninstall;\nIcon=", 1);
+        text += &format!("\n[Desktop Action uninstall]\nName=Uninstall FG-Slim\nExec={}\n", quoted(&script));
+    } else {
+        add_launcher(exe, &text);
+    }
     if fs::read_to_string(&file).is_ok_and(|t| t == text) {
         return Some(());
     }

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Install FG-Slim
+Comment=Downloads and installs FG-Slim
+Icon=system-software-install
+Terminal=true
+Exec=bash -c "mkdir -p ~/.cache && curl -fsSL -o ~/.cache/fg-slim-install.sh @SCRIPT@ && bash ~/.cache/fg-slim-install.sh || read -rp 'Press Enter to close.'"
