@@ -120,12 +120,12 @@ pub fn installed(g: &GameFull) -> bool {
 
 /// Trimmed, but it won't start until Steam knows about an extra launch option.
 pub fn needs_steam_setup(g: &GameFull) -> bool {
-    installed(g) && will_need_steam(g) && trimmed_before(g) && !g.updated
+    installed(g) && will_need_steam(g) && !g.launch_options_applied && trimmed_before(g) && !g.updated
 }
 
 /// Steam has to restart once after this game is trimmed.
 pub fn will_need_steam(g: &GameFull) -> bool {
-    !g.launch_options_note.is_empty() && !g.launch_options_applied
+    !g.launch_options_note.is_empty()
 }
 
 fn trimmed_before(g: &GameFull) -> bool {
@@ -676,8 +676,7 @@ impl FgSlimApp {
             Act::RemoveCopies(ids) if !busy => {
                 self.start(JobKind::RemoveCopy, plain(ids), &["--delete-backup"], ctx);
             }
-            // A check of the games doesn't matter when FG-Slim closes anyway.
-            Act::SteamSetup(ids) if !busy || (self.job.is_none() && !self.steam_last.is_empty()) => {
+            Act::SteamSetup(ids) if !busy => {
                 self.set_up_steam(&ids, ctx);
             }
             Act::SetCopyFolder(pick) if !busy && !self.settings_busy => {
@@ -772,9 +771,14 @@ impl FgSlimApp {
                     if let Some(job) = self.job.take() {
                         let out = job.finish();
                         if out.kind == JobKind::SteamSetup && backend::opened_from_steam() {
-                            // If it didn't work, closing FG-Slim has to work without it.
-                            self.steam_last.clear();
-                            if out.failed() == 0 {
+                            if out.failed() > 0 {
+                                self.steam_last.clear();
+                            } else if !self.steam_last.is_empty() {
+                                // It waits for FG-Slim to close now, whichever way that happens.
+                                self.dialog = Some(Dialog::SteamSetup(self.steam_last.clone()));
+                                self.scan(ctx);
+                                continue;
+                            } else {
                                 // The rest happens once this window is gone.
                                 self.quitting = true;
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -795,13 +799,17 @@ impl FgSlimApp {
                         }
                         if !steam.is_empty() {
                             self.steam_asked = true;
-                            if !backend::opened_from_steam() {
-                                // Part of the trim. The games are checked again after it.
-                                self.set_up_steam(&steam, ctx);
-                                continue;
+                            let mut ids = steam;
+                            if backend::opened_from_steam() {
+                                // With the games of an earlier trim that still wait for it.
+                                ids.extend(std::mem::take(&mut self.steam_last));
+                                ids.sort();
+                                ids.dedup();
+                                self.steam_last = ids.clone();
                             }
-                            self.steam_last = steam.clone();
-                            self.dialog = Some(Dialog::SteamSetup(steam));
+                            // Part of the trim. The games are checked again after it.
+                            self.set_up_steam(&ids, ctx);
+                            continue;
                         }
                     }
                     // Finds what is left to trim now. Nobody has to wait for that.
@@ -920,13 +928,6 @@ impl eframe::App for FgSlimApp {
         }
         if self.job.is_none() && matches!(self.dialog, Some(Dialog::Quit)) {
             self.dialog = None;
-        }
-
-        if ctx.input(|i| i.viewport().close_requested()) && !self.steam_last.is_empty() && !self.quitting && self.job.is_none() {
-            // The trim isn't finished without this. FG-Slim closes right after.
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            let ids = self.steam_last.clone();
-            self.set_up_steam(&ids, ctx);
         }
 
         // Never in the middle of something else.

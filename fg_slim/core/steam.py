@@ -13,7 +13,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Dict, Iterator, List, Optional, Tuple
+from typing import BinaryIO, Dict, Iterator, List, Optional, Set, Tuple
 
 if sys.platform == "win32":
     import winreg
@@ -503,8 +503,8 @@ def _parse_apps_section_and_patch_vdf(text: str, app_id: str, flag: str) -> Tupl
             if m_kv and m_kv.group(2).lower() == "launchoptions":
                 seen_launch_opts = True
                 indent, key_name, sep, val, trailing = m_kv.groups()
-                tokens = val.split()
-                if flag in tokens:
+                # Whatever stands before %command% isn't for the game.
+                if flag in val.rpartition("%command%")[2].split():
                     out.append(line)
                 else:
                     new_val = f"{val} {flag}".strip() if val.strip() else flag
@@ -521,15 +521,17 @@ def _parse_apps_section_and_patch_vdf(text: str, app_id: str, flag: str) -> Tupl
 
 
 def has_steam_launch_option(app_id: str, flag: str) -> bool:
-    """Return True if `flag` is already configured in Steam LaunchOptions for `app_id`."""
+    """Whether the account used last has `flag` in the Launch Options of `app_id`.
+
+    Steam doesn't write changes down right away, so this can be behind while it is open."""
     for vdf in find_localconfig_vdfs():
         try:
             txt = vdf.read_text(encoding="utf-8", errors="replace")
-            _, changed = _parse_apps_section_and_patch_vdf(txt, app_id, flag)
-            if changed is False:
-                return True
         except OSError:
             continue
+        _, changed = _parse_apps_section_and_patch_vdf(txt, app_id, flag)
+        if changed is not None:
+            return not changed
     return False
 
 
@@ -573,18 +575,23 @@ _DESKTOP_VARS = (
 )
 
 
+_HELPER = "fg-slim-steam-"
+
+
 def finish_after_closing(game_ids: List[str], app_pid: int) -> str:
     """Has the system's own service manager run `main.py --finish-launch-options`, so it goes on
-    when FG-Slim and Steam close."""
+    when FG-Slim and Steam close, however that happens. Takes the place of an earlier one."""
     main = Path(__file__).resolve().parents[2] / "main.py"
     kept = [f"--setenv={v}={os.environ[v]}" for v in _DESKTOP_VARS if os.environ.get(v)]
     gaming = ["--gaming"] if os.environ.get("GAMESCOPE_WAYLAND_DISPLAY") else []
     command = [
         # Steam is started from there, and has to stay open once the rest is done.
-        "systemd-run", "--user", "--collect", "--quiet", "--property=KillMode=process", *kept,
+        "systemd-run", "--user", "--collect", "--quiet", "--property=KillMode=process",
+        f"--unit={_HELPER}{time.time_ns()}", *kept,
         sys.executable, str(main), "--game", game_ids[0], "--also", ",".join(game_ids[1:]), "--finish-launch-options", str(app_pid), *gaming,
     ]
     try:
+        subprocess.run(["systemctl", "--user", "stop", f"{_HELPER}*"], capture_output=True, timeout=15)
         subprocess.run(command, check=True, capture_output=True, timeout=15)
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError(
@@ -594,13 +601,31 @@ def finish_after_closing(game_ids: List[str], app_pid: int) -> str:
     return "Steam gets the setting as soon as FG-Slim is closed."
 
 
+def _reapers() -> Set[str]:
+    """Steam starts each game through a program with this name, which stays until the game ends."""
+    return {p for p in os.listdir("/proc") if p.isdigit() and _program(p) == "reaper"}
+
+
+def _above(pid: str) -> Set[str]:
+    """The programs that started this one, up to the first."""
+    found: Set[str] = set()
+    while pid not in found and pid not in ("", "0"):
+        found.add(pid)
+        try:
+            pid = Path(f"/proc/{pid}/stat").read_text(errors="replace").rpartition(")")[2].split()[1]
+        except (OSError, IndexError):
+            break
+    return found
+
+
 def finish_launch_options(wanted: Wanted, app_pid: int, gaming: bool) -> str:
     """The rest of it: waits for FG-Slim to close, then does what needs Steam closed."""
-    deadline = time.monotonic() + 30.0
+    ours = _above(str(app_pid))
     while _program(str(app_pid)):
-        if time.monotonic() > deadline:
-            raise RuntimeError("FG-Slim didn't close, so Steam was left alone.")
-        time.sleep(0.2)
+        time.sleep(0.3)
+    # Closing Steam would close a game that is still open. FG-Slim's own entry in Steam doesn't count.
+    while _reapers() - ours:
+        time.sleep(2)
     # Gaming Mode opens Steam again by itself.
     return apply_steam_launch_options(wanted, restart_steam=not gaming, on_its_own=True)
 
@@ -608,7 +633,7 @@ def finish_launch_options(wanted: Wanted, app_pid: int, gaming: bool) -> str:
 def _game_running() -> bool:
     """Whether a game that Steam started is open. Closing Steam would close it too."""
     if sys.platform != "win32":
-        return any(_program(p) == "reaper" for p in os.listdir("/proc") if p.isdigit())
+        return bool(_reapers())
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
             return bool(winreg.QueryValueEx(k, "RunningAppID")[0])
@@ -627,6 +652,7 @@ def _patch_all(text: str, wanted: Wanted) -> Tuple[str, Optional[bool]]:
 
 def apply_steam_launch_options(wanted: Wanted, restart_steam: bool = True, on_its_own: bool = False) -> str:
     """Add launch options, each an app ID and a flag, restarting Steam once if it is running.
+    What Steam wrote down only counts once it is closed, so it restarts even if they seem to be there.
 
     `on_its_own`: this doesn't depend on Steam, even if the settings around it look that way."""
     flags_text = " ".join(sorted({flag for _, flag in wanted}))
@@ -638,10 +664,8 @@ def apply_steam_launch_options(wanted: Wanted, restart_steam: bool = True, on_it
         _patch_all(vdf.read_text(encoding="utf-8", errors="replace"), wanted)[1]
         for vdf in vdfs
     ]
-    if not any(states):
-        if False not in states:
-            raise RuntimeError(f"Steam's settings file couldn't be read. Add {flags_text} to the game's Launch Options in Steam.")
-        return f"Steam launch option '{flags_text}' is already configured."
+    if not any(states) and False not in states:
+        raise RuntimeError(f"Steam's settings file couldn't be read. Add {flags_text} to the game's Launch Options in Steam.")
 
     was_running = _is_steam_running()
     if was_running and not on_its_own and _opened_from_steam():
@@ -688,6 +712,8 @@ def apply_steam_launch_options(wanted: Wanted, restart_steam: bool = True, on_it
         os.replace(tmp, vdf)
         patched_count += 1
 
+    summary = f"Added '{flags_text}' to Steam Launch Options ({patched_count} config)" if patched_count \
+        else f"Steam launch option '{flags_text}' is already configured"
     if was_running and restart_steam and steam_exe:
         flags = 0
         if hasattr(subprocess, "DETACHED_PROCESS"):
@@ -699,6 +725,6 @@ def apply_steam_launch_options(wanted: Wanted, restart_steam: bool = True, on_it
             subprocess.Popen([str(steam_exe)], creationflags=flags)
         else:
             _start_steam()
-        return f"Added '{flags_text}' to Steam Launch Options ({patched_count} config) and restarted Steam."
+        return summary + ". Steam was restarted."
 
-    return f"Added '{flags_text}' to Steam Launch Options ({patched_count} config)."
+    return summary + "."

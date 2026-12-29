@@ -137,6 +137,41 @@ class LinuxSteamTest(unittest.TestCase):
             steam.apply_steam_launch_options([("5", "-x")])
         start.assert_not_called()
 
+    def test_steam_restarts_even_if_the_option_seems_set(self):
+        """Steam may not have written down yet that the player removed it."""
+        config = self.steam / "userdata/1/config/localconfig.vdf"
+        config.parent.mkdir(parents=True)
+        config.write_text('"UserLocalConfigStore"\n{\n"Software"\n{\n"Valve"\n{\n"Steam"\n{\n}\n}\n}\n}\n')
+        without = config.read_text()
+        with mock.patch("fg_slim.core.steam._is_steam_running", return_value=False):
+            steam.apply_steam_launch_options([("5", "-x")])
+        self.assertTrue(steam.has_steam_launch_option("5", "-x"))
+        calls = []
+
+        def start(*args):
+            calls.append(args)
+            if args:
+                config.write_text(without)  # it does when it closes
+
+        with mock.patch("fg_slim.core.steam._is_steam_running", side_effect=lambda: not calls), \
+                mock.patch("fg_slim.core.steam._opened_from_steam", return_value=False), \
+                mock.patch("fg_slim.core.steam._game_running", return_value=False), \
+                mock.patch("fg_slim.core.steam._steam_command", return_value=["steam"]), \
+                mock.patch("fg_slim.core.steam._start_steam", side_effect=start):
+            steam.apply_steam_launch_options([("5", "-x")])
+        self.assertEqual(calls, [("-shutdown",), ()])
+        self.assertTrue(steam.has_steam_launch_option("5", "-x"))
+
+    def test_waits_for_other_games_but_not_for_itself(self):
+        with mock.patch("fg_slim.core.steam._above", return_value={"7", "8"}), \
+                mock.patch("fg_slim.core.steam._program", side_effect=["FG-Slim", ""]), \
+                mock.patch("fg_slim.core.steam._reapers", side_effect=[{"7", "9"}, {"7"}]) as reapers, \
+                mock.patch("fg_slim.core.steam.time.sleep"), \
+                mock.patch("fg_slim.core.steam.apply_steam_launch_options") as apply:
+            steam.finish_launch_options([("5", "-x")], 8, gaming=True)
+        self.assertEqual(reapers.call_count, 2)
+        apply.assert_called_once_with([("5", "-x")], restart_steam=False, on_its_own=True)
+
     def test_a_program_that_ended_is_not_running(self):
         ended = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
         self.addCleanup(ended.wait)
@@ -150,6 +185,7 @@ class LinuxSteamTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"SteamGameId": "1", "LD_PRELOAD": "x", "DISPLAY": ":1"}), \
                 mock.patch("fg_slim.core.steam.subprocess.run") as run:
             steam.finish_after_closing(["gbvsr", "kofxv"], 42)
+        self.assertEqual(run.call_args_list[0].args[0][:3], ["systemctl", "--user", "stop"])  # an earlier one
         line = run.call_args.args[0]
         self.assertIn("--setenv=DISPLAY=:1", line)
         self.assertNotIn("LD_PRELOAD", " ".join(line))

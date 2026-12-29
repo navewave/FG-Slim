@@ -26,6 +26,13 @@ class LaunchOptionTest(unittest.TestCase):
         text = '"Other"\n{\n}\n'
         self.assertEqual(steam._parse_apps_section_and_patch_vdf(text, "5", self.FLAG), (text, None))
 
+    def test_an_option_before_the_game_doesnt_count(self):
+        head = '"UserLocalConfigStore"\n{\n"Software"\n{\n"Valve"\n{\n"Steam"\n{\n"apps"\n{\n"5"\n{\n"LaunchOptions"\t\t"'
+        tail = '"\n}\n}\n}\n}\n}\n}\n'
+        for old, new in ((f"{self.FLAG} %command%", f"{self.FLAG} %command% {self.FLAG}"), (f"A=1 %command% {self.FLAG}", None)):
+            text, changed = steam._parse_apps_section_and_patch_vdf(head + old + tail, "5", self.FLAG)
+            self.assertEqual((text, changed), (head + (new or old) + tail, new is not None))
+
 
 class LibraryFolderTest(unittest.TestCase):
     def setUp(self):

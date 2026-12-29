@@ -137,14 +137,15 @@ impl FgSlimApp {
                 };
                 let after_trim = !self.steam_last.is_empty();
                 if after_trim {
-                    text += "\n\nIf you look at the results first, this happens when you close FG-Slim.";
+                    text += "\n\nIf you look at the results first, this happens as soon as FG-Slim closes.";
                 }
                 Question {
                     title: if after_trim { "Restart Steam to finish" } else { "Let FG-Slim restart Steam?" }.to_string(),
                     text,
                     no: if after_trim { "See the results" } else { "Not now" },
                     yes: "Restart Steam",
-                    act: Act::SteamSetup(ids),
+                    // After a trim it only waits for FG-Slim to close.
+                    act: if after_trim { Act::Quit } else { Act::SteamSetup(ids) },
                     risky: false,
                 }
             }

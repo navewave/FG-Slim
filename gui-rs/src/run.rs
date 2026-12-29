@@ -310,11 +310,11 @@ impl FgSlimApp {
         }
         // Trimmed games that won't start until Steam knows about the extra setting.
         let ok = out.games.iter().filter(|r| trim && r.error.is_none());
-        let steam: Vec<_> = ok.filter_map(|r| view.find(&r.id)).filter(|(g, _)| needs_steam_setup(g)).collect();
+        let steam: Vec<_> = ok.filter_map(|r| view.find(&r.id)).filter(|(g, _)| needs_steam_setup(g) || self.steam_last.contains(&g.id)).collect();
         if !steam.is_empty() {
             let list: Vec<String> = steam.iter().map(|(g, _)| g.name.clone()).collect();
             let running = self.job.as_ref().is_some_and(|j| j.kind == JobKind::SteamSetup);
-            if running {
+            if running && self.steam_last.is_empty() {
                 action(ui, "Steam is restarting", &format!("That adds the setting {} can't start without.", names(&list)), None);
             } else {
                 let text = format!("{} won't start before that.", names(&list));
@@ -377,7 +377,7 @@ impl FgSlimApp {
                 ),
             )
         };
-        let start = view.find(&out.games[0].id).filter(|(g, _)| !many && !needs_steam_setup(g));
+        let start = view.find(&out.games[0].id).filter(|(g, _)| !many && !needs_steam_setup(g) && !self.steam_last.contains(&g.id));
         if action(ui, title, &text, start.map(|_| plain("Start the game"))) {
             if let Some((g, _)) = start {
                 self.act = Some(Act::Open(format!("steam://rungameid/{}", g.app_id)));

@@ -33,6 +33,9 @@ READ_ME = """FG-Slim {version} for Linux and the Steam Deck
 FG-Slim finds your Steam games by itself. After the first time, it's in the app menu too.
 To use it in Gaming Mode, right-click it there and choose "Add to Steam".
 
+Linux programs can't have an icon of their own, so FG-Slim also puts "Open FG-Slim" in this folder,
+which has one. If you move the folder, open the file FG-Slim once and both work again.
+
 To remove FG-Slim, delete this folder. Its settings and log are in ~/.local/share/FG-Slim.
 
 Licenses of everything included are in THIRD-PARTY.md and the licenses folder.
@@ -82,6 +85,9 @@ def main() -> None:
     release.check_imports(b, PYTHON)
     b.add("licenses/rust-packages.txt", release.rust_licenses(GUI, ROOT / "texpack").encode())
     b.add("READ ME.txt", READ_ME.format(version=version).encode())
+    # File managers don't show what is listed here, so only what matters to people is left.
+    shown = {"FG-Slim", "READ ME.txt"}
+    b.add(".hidden", "".join(f"{n}\n" for n in sorted({f.split("/")[0] for f in b.files} - shown)).encode())
     out = ROOT / "dist" / release.linux_name(version)
     write_tar(out, b)
     print(f"{out}  {out.stat().st_size / 1e6:.1f} MB")

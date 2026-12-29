@@ -329,6 +329,8 @@ impl Job {
                         let went = |id: &str| run.steps.iter().any(|s| s.id == id);
                         g.options.retain(|o| !went(&o.id));
                         (g.updated, g.outdated_backup_bytes) = (false, 0);
+                        // Steam can still know about it from before, but only a restart makes sure.
+                        g.launch_options_applied = g.launch_options_note.is_empty();
                         g.last_options.extend(run.steps.iter().map(|s| s.id.clone()));
                     }
                 }

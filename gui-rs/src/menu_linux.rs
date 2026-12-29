@@ -4,6 +4,7 @@
 
 use crate::{backend, icon};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 pub const APP_ID: &str = "fg-slim";
@@ -34,6 +35,18 @@ fn entry(exe: &Path, picture: &Path) -> String {
     )
 }
 
+/// The same entry in FG-Slim's own folder, where the program itself can't show an icon.
+fn add_launcher(exe: &Path, text: &str) -> Option<()> {
+    let file = exe.parent()?.join("Open FG-Slim.desktop");
+    let text = text.replacen("\nName=", "\nName=Open ", 1);
+    if !fs::read_to_string(&file).is_ok_and(|t| t == text) {
+        fs::write(&file, text).ok()?;
+        // Without this, the desktop asks what to do with it.
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).ok()?;
+    }
+    Some(())
+}
+
 /// Adds the entry, or points it to where FG-Slim is now. Without one, everything else still works.
 pub fn add(exe: &Path) -> Option<()> {
     let base = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -41,11 +54,14 @@ pub fn add(exe: &Path) -> Option<()> {
     let file = menu.join(format!("{APP_ID}.desktop"));
     let picture = backend::data_dir()?.join("icon.png");
     let text = entry(exe, &picture);
-    if picture.is_file() && fs::read_to_string(&file).is_ok_and(|t| t == text) {
+    if !picture.is_file() {
+        fs::create_dir_all(picture.parent()?).ok()?;
+        image::save_buffer(&picture, &icon::draw(256), 256, 256, image::ExtendedColorType::Rgba8).ok()?;
+    }
+    add_launcher(exe, &text);
+    if fs::read_to_string(&file).is_ok_and(|t| t == text) {
         return Some(());
     }
-    fs::create_dir_all(picture.parent()?).ok()?;
-    image::save_buffer(&picture, &icon::draw(256), 256, 256, image::ExtendedColorType::Rgba8).ok()?;
     fs::create_dir_all(&menu).ok()?;
     fs::write(file, text).ok()
 }
@@ -53,6 +69,19 @@ pub fn add(exe: &Path) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_gets_a_launcher() {
+        let dir = std::env::temp_dir().join(format!("fg launcher {}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("FG-Slim");
+        add_launcher(&exe, &entry(&exe, Path::new("/i.png"))).unwrap();
+        let file = dir.join("Open FG-Slim.desktop");
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\nName=Open FG-Slim\n") && text.contains("\nIcon=/i.png\n"), "{text}");
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o755);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn odd_folder_names_work() {

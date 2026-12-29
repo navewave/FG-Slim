@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from fg_slim.games.gbvsr import _classify, _framed_pictures, _shared_voices
+from fg_slim.games.gbvsr import _borrowed, _classify, _framed_pictures, _shared_voices
 
 ALL = {"story", "movies_cmd", "movies_story", "grand_bruise", "figure"}
 
@@ -53,6 +53,24 @@ class VoiceTest(unittest.TestCase):
         })
         base = f"{navi}/JPN/PCR/".lower()
         self.assertEqual(_shared_voices(reader, "jpn"), {base + "line_cue", base + "line", base + "only"})
+
+
+class StoryTest(unittest.TestCase):
+    def test_characters_that_supers_call_in_stay(self):
+        for path in ("BossChara/YGD/Costume01/Mesh/YGD_Body.uasset", "MobChara/SLS/Costume01/Mesh/SLS.uexp"):
+            self.assertEqual(_classify("RED/Content/" + path, {"story", "grand_bruise", "figure"}), "keep")
+
+    def test_files_that_fights_borrow_stay(self):
+        reader = FakeReader({
+            "RED/Content/Map/Battle/A/Mat/Cloud.uasset": b"\0/Game/Map/RPG/P/CloudMat\0",
+            "RED/Content/Map/RPG/P/CloudMat.uasset": b"\0/Game/Map/RPG/P/Cloud\0",
+            "RED/Content/Map/RPG/P/Cloud.uasset": b"",
+            "RED/Content/Map/RPG/P/Tree.uasset": b"\0/Game/Map/RPG/P/Leaf\0",
+            "RED/Content/Map/RPG/P/Leaf.uasset": b"",
+        })
+        base = "red/content/map/rpg/p/"
+        self.assertEqual(_borrowed(reader, {"story"}), {base + "cloudmat", base + "cloud"})
+        self.assertEqual(_borrowed(reader, {"music_off"}), set())
 
 
 class MenuTest(unittest.TestCase):

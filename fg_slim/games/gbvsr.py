@@ -23,11 +23,11 @@ from fg_slim.core.texture_ops import (
     stub_texture,
 )
 
+# BossChara and MobChara aren't only for the story: fighters call these characters in during their
+# supers (Lowain's Yggdrasil, for one), so they stay.
 STORY_PREFIXES = (
     "red/content/adv/",
     "red/content/map/rpg/",
-    "red/content/bosschara/",
-    "red/content/mobchara/",
     "red/content/ui/singlemode/",
 )
 FIGURE_PREFIXES = (
@@ -56,13 +56,15 @@ _LINK = re.compile(rb"/Game/[\x20-\x7e]+")
 # Menu files with these draw a picture as a stretchable frame, or cut pieces out of it.
 _FRAME_MARKS = (b"ESlateBrushDrawType::Box", b"ESlateBrushDrawType::Border", b"PaperSprite")
 
+# These drop a part of the game, except for what the rest of it uses too.
+MODES = {"story", "grand_bruise", "lobbies", "figure"}
+
 # These have to unpack textures first.
 NEEDS_UNPACKING = {"music_off", "ui_optional", "resize_ui", "resize_ui_bc1", "mipdrop_stages", "mipdrop_chara"}
 
 
 def _is_safe_omit(path_lower: str) -> bool:
-    # A lobby effect borrows the are_ptc02 files from a story boss.
-    return not ("mpc_" in path_lower or "parametercollection" in path_lower or "/are_ptc02/" in path_lower)
+    return not ("mpc_" in path_lower or "parametercollection" in path_lower)
 
 
 def _voice_language(pl: str) -> str:
@@ -104,6 +106,42 @@ def _shared_voices(reader: PakReader, lang: str) -> Set[str]:
     while new:
         keep |= new
         new = links(ours[b] for b in new) - keep
+    return keep
+
+
+def _uses_borrowed(pl: str) -> bool:
+    """Whether a file is part of fights, menus or lobbies, and may use files from another mode."""
+    if pl.startswith(("red/content/chara/", "red/content/bosschara/", "red/content/mobchara/")):
+        return "/common/effect/" in pl
+    return pl.startswith((
+        "red/content/map/battle/", "red/content/ui/", "red/content/ui_gf1/", LOBBY_PREFIX + "maps/avatarstage/",
+    ))
+
+
+def _borrowed(reader: PakReader, selected: Set[str]) -> Set[str]:
+    """Files of a removed mode that something else shows too, such as the clouds of a stage.
+    Lowercase paths without an extension."""
+    gone: Dict[str, PakEntryMeta] = {}
+    users: List[PakEntryMeta] = []
+    for m in reader.iter_entries():
+        pl = m.path.lower()
+        if not pl.endswith((".uasset", ".umap")):
+            continue
+        if _classify(m.path, selected & MODES) == "omit":
+            # The photo studio's own menus are no reason to keep parts of it.
+            if not pl.startswith(FIGURE_PREFIXES):
+                gone[pl.rsplit(".", 1)[0]] = m
+        elif _uses_borrowed(pl):
+            users.append(m)
+    keep: Set[str] = set()
+    new = users if gone else []
+    while new:
+        found: Set[str] = set()
+        for m in sorted(new, key=lambda m: m.offset):
+            found |= _links(reader.read_entry_data(m)) & gone.keys()
+        found -= keep
+        keep |= found
+        new = [gone[b] for b in found]
     return keep
 
 
@@ -309,7 +347,7 @@ class GBVSRModule(PakBakMixin, GameModule):
             sizes[cat] = counts[cat] = 0
 
         options = [
-            SlimOption("story", "Remove Story / RPG Mode", "Adv, Map/RPG, BossChara, MobChara, SingleMode (keeps MPC_*)", True, sizes["story"], counts["story"]),
+            SlimOption("story", "Remove Story / RPG Mode", "Adv, Map/RPG, SingleMode (keeps what fights use too)", True, sizes["story"], counts["story"]),
             SlimOption("movies_cmd", "Stub Command List Movies", "Replace CMD_Steam .mp4 previews with 2 KB black stub", True, sizes["movies_cmd"], counts["movies_cmd"]),
             SlimOption("movies_story", "Stub Story & Opening Movies", "Replace ADV_Steam & Opening .mp4 with 2 KB black stub", True, sizes["movies_story"], counts["movies_story"]),
             SlimOption("grand_bruise", "Remove Grand Bruise Legends", "Party game stages (keeps the online lobby, which shares the AvatarBattle folder)", True, sizes["grand_bruise"], counts["grand_bruise"]),
@@ -359,6 +397,7 @@ class GBVSRModule(PakBakMixin, GameModule):
             langs = [x for x in ("eng", "jpn") if f"voice_{x}" in selected_ids]
             if len(langs) == 1:
                 keep |= _shared_voices(reader, langs[0])
+            borrowed = _borrowed(reader, selected_ids)
             framed = _framed_pictures(reader) if selected_ids & {"resize_ui", "resize_ui_bc1"} else set()
 
             for m in reader.iter_entries():
@@ -367,6 +406,8 @@ class GBVSRModule(PakBakMixin, GameModule):
                 if (act == "omit" and base in keep and _voice_language(m.path.lower())
                         and _classify(m.path, selected_ids - {"voice_eng", "voice_jpn"}) != "omit"):
                     act = "keep"
+                elif act == "omit" and base in borrowed:
+                    act = _classify(m.path, selected_ids - MODES)
                 elif act == "resize_ui" and base in framed:
                     act = "keep"
                 if act == "keep" and "music_off" in selected_ids and _is_song(m):
