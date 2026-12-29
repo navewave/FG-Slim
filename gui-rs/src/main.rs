@@ -40,7 +40,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Steam leaves save folders behind after an uninstall. Anything smaller than this
 /// is treated as "not installed" so people don't see 0 GB games.
@@ -76,6 +76,9 @@ pub enum Dialog {
     Updating(String),
     Quit,
 }
+
+/// How long the results of a trim stay before FG-Slim closes and Steam restarts.
+const STEAM_WAIT: Duration = Duration::from_secs(15);
 
 /// Something that was asked for while a page was being drawn.
 #[derive(Clone)]
@@ -362,9 +365,11 @@ pub struct FgSlimApp {
     auto_checked: bool,
     /// A new version to ask about once nothing else is going on.
     offer: Option<NewApp>,
-    /// Games trimmed just now that need Steam to restart. FG-Slim was opened from Steam and closes
-    /// for that, so it happens at the latest when FG-Slim is closed.
+    /// Games trimmed just now that need Steam to restart. FG-Slim was opened from Steam, so it
+    /// closes for that: by itself after a moment, or earlier when it is closed.
     pub steam_last: Vec<String>,
+    /// When it closes for that.
+    pub steam_at: Option<Instant>,
     /// Asked about games from earlier that still need it. Once each time FG-Slim opens.
     steam_asked: bool,
     /// How much of the new version is there, out of how much.
@@ -435,6 +440,7 @@ impl FgSlimApp {
             auto_checked: false,
             offer: None,
             steam_last: Vec::new(),
+            steam_at: None,
             steam_asked: false,
             fetched: (0, 0),
             stop_update: None,
@@ -774,8 +780,7 @@ impl FgSlimApp {
                             if out.failed() > 0 {
                                 self.steam_last.clear();
                             } else if !self.steam_last.is_empty() {
-                                // It waits for FG-Slim to close now, whichever way that happens.
-                                self.dialog = Some(Dialog::SteamSetup(self.steam_last.clone()));
+                                // It waits for FG-Slim to close now. See `close_for_steam`.
                                 self.scan(ctx);
                                 continue;
                             } else {
@@ -850,6 +855,26 @@ impl FgSlimApp {
                 }
             }
         }
+    }
+
+    /// Closes FG-Slim after a trim that needs Steam to restart, with time to see the results.
+    fn close_for_steam(&mut self, ctx: &egui::Context) {
+        if self.steam_last.is_empty() || self.job.is_some() || self.dialog.is_some() {
+            self.steam_at = None;
+            return;
+        }
+        let at = *self.steam_at.get_or_insert_with(|| Instant::now() + STEAM_WAIT);
+        if at <= Instant::now() {
+            self.act = Some(Act::Quit);
+        } else if self.outcome.is_none() {
+            self.note = Some(Note { text: self.steam_soon(), bad: false });
+        }
+        ctx.request_repaint_after(Duration::from_millis(250));
+    }
+
+    pub fn steam_soon(&self) -> String {
+        let left = self.steam_at.map_or(STEAM_WAIT, |t| t.saturating_duration_since(Instant::now()));
+        format!("Steam restarts in {}", friendly::plural(left.as_secs() as usize + 1, "second"))
     }
 
     /// A game's own choices may be about things that are gone now.
@@ -948,6 +973,7 @@ impl eframe::App for FgSlimApp {
                 self.pressed(btn);
             }
         }
+        self.close_for_steam(ctx);
         self.turn_page(ctx);
         self.draw(ctx);
         nav::end_frame(ctx);

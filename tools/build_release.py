@@ -54,13 +54,13 @@ SKIP_PACKAGE_FILES = re.compile(r"(^|/)(tests|SelfTest|__pycache__|include)/|\.(
 
 READ_ME = """FG-Slim {version}
 
-1. Extract this whole folder first. FG-Slim can't run from inside the zip.
-2. Open FG-Slim.exe. It finds your Steam games by itself.
+Install
+1. Extract the whole folder.
+2. Open FG-Slim.exe.
 
-Windows may say it doesn't recognize the app, because it isn't signed.
-Choose "More info", then "Run anyway".
+If Windows SmartScreen appears, choose "More info", then "Run anyway".
 
-Licenses of everything included are in THIRD-PARTY.md and the licenses folder.
+Licenses: THIRD-PARTY.md and the licenses folder.
 """
 
 

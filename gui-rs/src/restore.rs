@@ -152,7 +152,7 @@ impl FgSlimApp {
             let text = if !here {
                 format!("Uses {bytes}. Nothing needs these files any more.")
             } else if can {
-                format!("Uses {bytes}. Remove it once you're happy with the game.")
+                format!("Uses {bytes}. Remove it once the game works as expected.")
             } else {
                 format!("Uses {bytes} and can't be used any more.")
             };

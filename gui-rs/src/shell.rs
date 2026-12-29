@@ -446,7 +446,7 @@ impl FgSlimApp {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
             progress(ui, r, n as f32 / all.max(1) as f32, BLUE);
             ui.add_space(10.0);
-            let count = if n > 0 { format!("{n} of {all} games checked") } else { "Getting started".to_string() };
+            let count = if n > 0 { format!("{n} of {all} games checked") } else { "Reading your Steam library".to_string() };
             label(ui, &count, body(sz(15.0, 17.0)), SOFT);
         });
     }

@@ -171,6 +171,9 @@ pub struct Finished {
     pub old_total_bytes: u64,
     #[serde(default)]
     pub old_backup_bytes: u64,
+    /// After a trim: Steam already has the launch option, so it doesn't have to restart.
+    #[serde(default)]
+    pub launch_options_applied: bool,
 }
 
 pub enum BackendMsg {

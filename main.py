@@ -28,6 +28,7 @@ from fg_slim.core.steam import (
     finish_after_closing,
     finish_launch_options,
     has_steam_launch_option,
+    launch_option_after_trim,
     remove_library,
     require_closed,
     verify_in_steam,
@@ -448,6 +449,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         finally:
             scan_cache.forget(mod)
             _cleanup_empty_backup(gdir)
+        note = mod.launch_options_note
+        option_there = not note or launch_option_after_trim(mod.app_id, note)
         if args.json:
             has_bak, bak_bytes = backup_info(mod, gdir)
             print(json.dumps({
@@ -457,6 +460,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "new_total_bytes": game_size(mod, gdir),
                 "has_backup": has_bak,
                 "backup_bytes": bak_bytes,
+                "launch_options_applied": option_there,
             }), flush=True)
         else:
             print(summary)

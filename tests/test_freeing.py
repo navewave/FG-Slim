@@ -125,6 +125,23 @@ class LinuxSteamTest(unittest.TestCase):
         self.assertTrue(steam.has_steam_launch_option("6", "-y"))
         self.assertFalse(steam.has_steam_launch_option("6", "-x"))
 
+    def test_steam_only_restarts_the_first_time(self):
+        config = self.steam / "userdata/1/config/localconfig.vdf"
+        config.parent.mkdir(parents=True)
+        config.write_text('"UserLocalConfigStore"\n{\n"Software"\n{\n"Valve"\n{\n"Steam"\n{\n"apps"\n{\n"5"\n'
+                          '{\n"LaunchOptions" "-x"\n}\n}\n}\n}\n}\n}\n')
+        # There already, but not by FG-Slim, so Steam may just not have saved a change yet.
+        self.assertTrue(steam.has_steam_launch_option("5", "-x"))
+        self.assertFalse(steam.launch_option_after_trim("5", "-x"))
+        self.assertFalse(steam.has_steam_launch_option("5", "-x"))
+        with mock.patch("fg_slim.core.steam._is_steam_running", return_value=False):
+            steam.apply_steam_launch_options([("5", "-x")])
+        self.assertTrue(steam.has_steam_launch_option("5", "-x"))
+        self.assertTrue(steam.launch_option_after_trim("5", "-x"))
+        # Taken out by hand later.
+        config.write_text(config.read_text().replace("-x", ""))
+        self.assertFalse(steam.launch_option_after_trim("5", "-x"))
+
     def test_steam_stays_open_while_a_game_runs(self):
         config = self.steam / "userdata/1/config/localconfig.vdf"
         config.parent.mkdir(parents=True)

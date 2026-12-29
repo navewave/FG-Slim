@@ -135,17 +135,12 @@ impl FgSlimApp {
                 } else {
                     "To add it, Steam closes and opens again. Finish any downloads and quit running games first."
                 };
-                let after_trim = !self.steam_last.is_empty();
-                if after_trim {
-                    text += "\n\nIf you look at the results first, this happens as soon as FG-Slim closes.";
-                }
                 Question {
-                    title: if after_trim { "Restart Steam to finish" } else { "Let FG-Slim restart Steam?" }.to_string(),
+                    title: "Let FG-Slim restart Steam?".to_string(),
                     text,
-                    no: if after_trim { "See the results" } else { "Not now" },
+                    no: "Not now",
                     yes: "Restart Steam",
-                    // After a trim it only waits for FG-Slim to close.
-                    act: if after_trim { Act::Quit } else { Act::SteamSetup(ids) },
+                    act: Act::SteamSetup(ids),
                     risky: false,
                 }
             }
@@ -303,7 +298,8 @@ impl FgSlimApp {
         let steam: Vec<String> = steam.map(|(g, _)| g.name.clone()).collect();
         if !steam.is_empty() {
             let start = if steam.len() == 1 { "starts" } else { "start" };
-            text = format!("{text} Steam restarts once at the end, so {} {start} with the right setting.", names(&steam));
+            let closes = if backend::opened_from_steam() { "FG-Slim closes and Steam restarts" } else { "Steam restarts" };
+            text = format!("{text} If needed, {closes} at the end, so {} {start} with the right setting.", names(&steam));
         }
         let text = wrap(ui, &text, body(sz(16.0, 18.0)), SOFT, side.width());
         galley(ui, pos2(side.left(), y - 16.0 - text.size().y), text);

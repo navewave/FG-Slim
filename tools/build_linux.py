@@ -26,19 +26,18 @@ RUNS = {"FG-Slim", PYTHON}
 
 READ_ME = """FG-Slim {version} for Linux and the Steam Deck
 
-1. Extract this whole folder to where it can stay, such as your home folder.
-2. Open the file FG-Slim. On a Steam Deck, do this in Desktop Mode.
-   If you're asked whether to run it, choose "Execute" or "Launch".
+Install
+1. Extract this folder to a permanent location, such as your home folder.
+2. Open FG-Slim. On a Steam Deck, do this in Desktop Mode.
+   If asked, choose "Execute" or "Launch".
 
-FG-Slim finds your Steam games by itself. After the first time, it's in the app menu too.
-To use it in Gaming Mode, right-click it there and choose "Add to Steam".
+Gaming Mode
+Right-click FG-Slim in the app menu and choose "Add to Steam".
 
-Linux programs can't have an icon of their own, so FG-Slim also puts "Open FG-Slim" in this folder,
-which has one. If you move the folder, open the file FG-Slim once and both work again.
+Uninstall
+Delete this folder and ~/.local/share/FG-Slim.
 
-To remove FG-Slim, delete this folder. Its settings and log are in ~/.local/share/FG-Slim.
-
-Licenses of everything included are in THIRD-PARTY.md and the licenses folder.
+Licenses: THIRD-PARTY.md and the licenses folder.
 """
 
 

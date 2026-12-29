@@ -314,11 +314,14 @@ impl FgSlimApp {
         if !steam.is_empty() {
             let list: Vec<String> = steam.iter().map(|(g, _)| g.name.clone()).collect();
             let running = self.job.as_ref().is_some_and(|j| j.kind == JobKind::SteamSetup);
-            if running && self.steam_last.is_empty() {
-                action(ui, "Steam is restarting", &format!("That adds the setting {} can't start without.", names(&list)), None);
+            let adds = format!("That adds the setting {} can't start without.", names(&list));
+            if !self.steam_last.is_empty() {
+                action(ui, &self.steam_soon(), &format!("{adds} FG-Slim closes for it."), None);
+            } else if running {
+                action(ui, "Steam is restarting", &adds, None);
             } else {
                 let text = format!("{} won't start before that.", names(&list));
-                let b = plain("Restart Steam").on(!self.busy() || !self.steam_last.is_empty());
+                let b = plain("Restart Steam").on(!self.busy());
                 if action(ui, "Steam has to restart once", &text, Some(b)) {
                     self.dialog = Some(Dialog::SteamSetup(steam.iter().map(|(g, _)| g.id.clone()).collect()));
                 }
@@ -361,16 +364,16 @@ impl FgSlimApp {
         let many = out.games.len() > 1;
         let (title, text) = if out.keep_copy && held >= 1_000_000 {
             (
-                "One thing left: the old files are still on your drive",
+                "The old files are still on your drive",
                 format!(
-                    "Play a match or two. When you're happy, remove the {} under Restore to get the {} back.",
+                    "Test the game first, then remove the {} under Restore to free {}.",
                     if many { "copies" } else { "copy" },
                     size(held)
                 ),
             )
         } else {
             (
-                "Try a match or two",
+                "Test the game",
                 format!(
                     "If something isn't right, or you want a mode back, you'll find {} under Restore.",
                     if many { "these games" } else { "it" }

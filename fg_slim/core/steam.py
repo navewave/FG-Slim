@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Dict, Iterator, List, Optional, Set, Tuple
 
+from fg_slim.core import scan_cache
+
 if sys.platform == "win32":
     import winreg
 
@@ -520,10 +522,31 @@ def _parse_apps_section_and_patch_vdf(text: str, app_id: str, flag: str) -> Tupl
     return ("".join(out) if changed else text), (changed if seen_launch_opts else None)
 
 
+# The launch options FG-Slim added while Steam was closed, by app ID. "" for one it still has to add.
+_ADDED = "steam_options.json"
+
+
+def _added() -> Dict[str, str]:
+    known = scan_cache.read(_ADDED)
+    return known if isinstance(known, dict) else {}
+
+
+def launch_option_after_trim(app_id: str, flag: str) -> bool:
+    """Whether FG-Slim added `flag` before and it is still there, so Steam can stay open.
+    If not, it counts as missing until `apply_steam_launch_options` is done."""
+    known = _added()
+    if known.get(app_id) == flag and has_steam_launch_option(app_id, flag):
+        return True
+    scan_cache.save(_ADDED, {**known, app_id: ""})
+    return False
+
+
 def has_steam_launch_option(app_id: str, flag: str) -> bool:
     """Whether the account used last has `flag` in the Launch Options of `app_id`.
 
     Steam doesn't write changes down right away, so this can be behind while it is open."""
+    if _added().get(app_id) == "":
+        return False
     for vdf in find_localconfig_vdfs():
         try:
             txt = vdf.read_text(encoding="utf-8", errors="replace")
@@ -653,6 +676,7 @@ def _patch_all(text: str, wanted: Wanted) -> Tuple[str, Optional[bool]]:
 def apply_steam_launch_options(wanted: Wanted, restart_steam: bool = True, on_its_own: bool = False) -> str:
     """Add launch options, each an app ID and a flag, restarting Steam once if it is running.
     What Steam wrote down only counts once it is closed, so it restarts even if they seem to be there.
+    `launch_option_after_trim` says when this isn't needed.
 
     `on_its_own`: this doesn't depend on Steam, even if the settings around it look that way."""
     flags_text = " ".join(sorted({flag for _, flag in wanted}))
@@ -712,6 +736,7 @@ def apply_steam_launch_options(wanted: Wanted, restart_steam: bool = True, on_it
         os.replace(tmp, vdf)
         patched_count += 1
 
+    scan_cache.save(_ADDED, {**_added(), **dict(wanted)})
     summary = f"Added '{flags_text}' to Steam Launch Options ({patched_count} config)" if patched_count \
         else f"Steam launch option '{flags_text}' is already configured"
     if was_running and restart_steam and steam_exe:
