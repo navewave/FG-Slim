@@ -4,12 +4,14 @@
 
 <h1>FG-Slim</h1>
 
+<a href="https://github.com/navewave/FG-Slim/releases/latest/download/FG-Slim-Windows-Installer.exe"><img src="docs/assets/download-windows.svg" height="48" alt="Download for Windows"></a>
+&nbsp;
+<a href="https://github.com/navewave/FG-Slim/releases/latest/download/FG-Slim-Linux-SteamDeck-Installer.desktop"><img src="docs/assets/download-linux.svg" height="48" alt="Download for Steam Deck and Linux"></a>
+
 **Make your Steam fighting games smaller by removing the parts you don't use.**
 
 Removes story videos, gallery art, extra languages and oversized textures.<br>
 Keeps fighters, stages, online play and training mode.
-
-**Download: [Windows](https://github.com/navewave/FG-Slim/releases/latest/download/FG-Slim-Windows-Installer.exe) · [Steam Deck and Linux](https://github.com/navewave/FG-Slim/releases/latest/download/FG-Slim-Linux-SteamDeck-Installer.desktop)**
 
 [Results](#results) · [Games](#supported-games) · [How to use](#how-to-use) · [Restore](#restoring-files) · [FAQ](#faq) · [Build it](#build-it-yourself)
 
@@ -176,7 +178,7 @@ Then open `FG-Slim.exe`. Keep it in this folder, because it runs the scripts nex
 <summary>Run the tests</summary>
 
 ```powershell
-python -m unittest discover tests
+python -m unittest discover tools/tests
 cargo test --release --manifest-path rust/gui/Cargo.toml
 ```
 </details>
