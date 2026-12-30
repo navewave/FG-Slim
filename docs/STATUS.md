@@ -25,7 +25,7 @@ What FG-Slim removes from each game, and the quirks to know about. Sizes are mea
 
 Tekken 8 and Granblue Fantasy Versus: Rising pack their files with Oodle, which can't be included. FG-Slim reads them with its own `tools/unkraken.dll` and packs changed files with Zlib, which Unreal Engine has built in. Nothing has to be added by hand. Zlib files are about 5 to 8% larger than Oodle's.
 
-The source is in `unkraken/`, and `tools/build_release.py` builds the DLL from it. Tested in both games: **PASS**.
+The source is in `rust/unkraken/`, and `tools/build_release.py` builds the DLL from it. Tested in both games: **PASS**.
 
 ## Safety copies
 
@@ -41,7 +41,7 @@ Trimming runs below normal priority on at most half of the processor's threads. 
 
 ## App and script updates
 
-FG-Slim looks for updates when it opens, unless that is turned off in Settings (`core/updates.py`, `gui-rs/src/update.rs`). Copies built from source are not updated this way.
+FG-Slim looks for updates when it opens, unless that is turned off in Settings (`core/updates.py`, `rust/gui/src/update.rs`). Copies built from source are not updated this way.
 
 - **Game scripts** install in the background into `%LOCALAPPDATA%\FG-Slim\scripts` and are used the next time the app opens. The scripts that came with the app stay as a fallback: a set that fails to start is marked and not used again.
 - **The app** asks first. After **Update now** it downloads, replaces its own files and restarts. If a step fails, the old version is put back. Files added to `tools` are kept.

@@ -1,12 +1,10 @@
 __pycache__/
 *.pyc
 /_test_shots/
-/gui-rs/target/
-/gui-rs/previous_gui/
+/rust/*/target/
+/rust/gui/previous_gui/
 # Built apps go in Releases
 /*.exe
 # Proprietary; can't be shared
 oo2core_*.dll
 /dist/
-/unkraken/target/
-/texpack/target/

@@ -18,8 +18,7 @@ def _find_stub(filename: str) -> Path | None:
     if getattr(sys, "frozen", False):
         candidates.append(Path(sys.executable).resolve().parent / "stub" / filename)
     here = Path(__file__).resolve().parent
-    candidates.append(here.parent.parent / "stub" / filename)
-    candidates.append(here / "stub" / filename)
+    candidates.append(here.parent / "stub" / filename)
     for c in candidates:
         if c.is_file():
             return c

@@ -252,7 +252,7 @@ def stub_texture(
 
 
 def _encode_with_library(img: Image.Image, target_fmt: str, library: str) -> bytes:
-    """The same, for systems without texconv.exe. See the texpack folder."""
+    """The same, for systems without texconv.exe. See the rust/texpack folder."""
     pack = ctypes.CDLL(library).pack_texture
     pack.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
                      ctypes.c_void_p, ctypes.c_size_t]

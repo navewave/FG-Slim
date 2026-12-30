@@ -63,10 +63,10 @@
 <text x="912.0" y="406.0" font-size="16" font-weight="600" fill="#a2cff5" text-anchor="end">−60%</text>
 <line x1="48" y1="418" x2="912" y2="418" stroke="#383c41"/>
 <text x="48.0" y="442.0" font-size="16" font-weight="600" fill="#f1f2f3" text-anchor="start">Granblue Fantasy Versus: Rising</text>
-<rect x="284.0" y="430.0" width="26.9" height="12" rx="2" fill="#b9bfc6"><title>Granblue Fantasy Versus: Rising: 8.95 GB after</title></rect>
-<rect x="312.9" y="430.0" width="49.9" height="12" rx="2" fill="#2f77b8"><title>Granblue Fantasy Versus: Rising: 16.31 GB freed</title></rect>
-<text x="848" y="442" font-size="16" font-weight="400" fill="#b3b8bf" text-anchor="end">25.3 → <tspan font-weight="700" fill="#f1f2f3">8.9 GB</tspan></text>
-<text x="912.0" y="442.0" font-size="16" font-weight="600" fill="#a2cff5" text-anchor="end">−65%</text>
+<rect x="284.0" y="430.0" width="27.7" height="12" rx="2" fill="#b9bfc6"><title>Granblue Fantasy Versus: Rising: 9.19 GB after</title></rect>
+<rect x="313.7" y="430.0" width="49.1" height="12" rx="2" fill="#2f77b8"><title>Granblue Fantasy Versus: Rising: 16.07 GB freed</title></rect>
+<text x="848" y="442" font-size="16" font-weight="400" fill="#b3b8bf" text-anchor="end">25.3 → <tspan font-weight="700" fill="#f1f2f3">9.2 GB</tspan></text>
+<text x="912.0" y="442.0" font-size="16" font-weight="600" fill="#a2cff5" text-anchor="end">−64%</text>
 <line x1="48" y1="454" x2="912" y2="454" stroke="#383c41"/>
 <text x="48.0" y="478.0" font-size="16" font-weight="600" fill="#f1f2f3" text-anchor="start">Persona 4 Arena Ultimax</text>
 <rect x="284.0" y="466.0" width="30.0" height="12" rx="2" fill="#b9bfc6"><title>Persona 4 Arena Ultimax: 9.93 GB after</title></rect>

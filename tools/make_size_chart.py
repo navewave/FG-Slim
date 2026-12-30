@@ -1,23 +1,21 @@
-"""Generate the README size charts from the table in STATUS.md, in the look of the app.
+"""Generate the README size charts from the table in docs/STATUS.md, in the look of the app.
 
-  assets/size-comparison.svg  all games together: before and after FG-Slim
-  assets/size-by-game.svg     one bar per game: what stays (grey) and what is freed (blue)
+  docs/assets/size-comparison.svg  all games together: before and after FG-Slim
+  docs/assets/size-by-game.svg     one bar per game: what stays (grey) and what is freed (blue)
 
-Sizes are read straight from STATUS.md ("Orig Size" and "Slimmed Size" columns), so after
+Sizes are read straight from docs/STATUS.md ("Orig Size" and "Slimmed Size" columns), so after
 updating STATUS.md just run:  python tools/make_size_chart.py
 
-Needs `pip install fonttools brotli`, to put the letters of the app's font in the pictures.
+The letters of the app's font are in the pictures. Text with new letters needs
+`pip install fonttools brotli`; for new numbers, the letters already there are reused.
 """
 import base64
 import io
 import re
 from pathlib import Path
 
-from fontTools import subset
-from fontTools.ttLib import TTFont
-
 ROOT = Path(__file__).resolve().parent.parent
-FONTS = ROOT / "gui-rs" / "assets" / "fonts"
+FONTS = ROOT / "rust" / "gui" / "assets" / "fonts"
 
 # STATUS.md name -> short name for the first chart. Others are shown in full.
 SHORT = {
@@ -37,7 +35,7 @@ SHORT = {
     "Ultra Street Fighter IV": "USF4",
 }
 
-# The app's colours, from gui-rs/src/theme.rs.
+# The app's colours, from rust/gui/src/theme.rs.
 GROUND, LINE = "#1e2023", "#383c41"
 TEXT, SOFT, DIM = "#f1f2f3", "#b3b8bf", "#858b93"
 STAYS, BLUE, FREED = "#b9bfc6", "#2f77b8", "#a2cff5"
@@ -47,7 +45,7 @@ W, PAD = 960, 48
 def load_games():
     """(name, before, after) in GB for every game, biggest first."""
     games = []
-    for line in (ROOT / "STATUS.md").read_text(encoding="utf-8").split("\n## ")[0].splitlines():
+    for line in (ROOT / "docs" / "STATUS.md").read_text(encoding="utf-8").split("\n## ")[0].splitlines():
         cells = [c.strip() for c in line.split("|")]
         if len(cells) < 7:
             continue
@@ -77,9 +75,21 @@ def box(x, y, w, h, fill, title=""):
     return f'<rect x="{x:.1f}" y="{y:.1f}" width="{max(w, 1):.1f}" height="{h}" rx="2" fill="{fill}">{inner}</rect>'
 
 
-def font_css(body):
+def letters_in(body):
+    return set("".join(re.findall(r">([^<]*)<", body)))
+
+
+def font_css(body, old):
     """Pictures on GitHub can't load fonts, so the letters that are used go in the file."""
-    letters = "".join(re.findall(r">([^<]*)<", body))
+    had = re.search(r"<style>(.*?)</style>(.*)", old, re.S)
+    weights = set(re.findall(r'font-weight="(\d+)"', body))
+    if had and letters_in(body) <= letters_in(had[2]) and weights <= set(re.findall(r"font-weight:(\d+)", had[1])):
+        return had[1]
+
+    from fontTools import subset
+    from fontTools.ttLib import TTFont
+
+    letters = "".join(letters_in(body))
     css = ""
     for weight, name in ((400, "Regular"), (600, "Semibold"), (700, "Bold")):
         if f'font-weight="{weight}"' not in body:
@@ -99,11 +109,12 @@ def font_css(body):
 
 def write(name, height, title, parts):
     body = "\n".join(parts)
+    out = ROOT / "docs" / "assets" / name
+    old = out.read_text(encoding="utf-8") if out.is_file() else ""
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{height}" viewBox="0 0 {W} {height}" '
            f'font-family="FGSlim, \'Segoe UI\', sans-serif">\n<title>{title}</title>\n'
-           f"<style>{font_css(body)}</style>\n"
+           f"<style>{font_css(body, old)}</style>\n"
            f'<rect width="{W}" height="{height}" rx="8" fill="{GROUND}"/>\n{body}\n</svg>\n')
-    out = ROOT / "assets" / name
     out.write_text(svg, encoding="utf-8", newline="\n")
     print(f"{out} ({len(svg) // 1024} KB)")
 

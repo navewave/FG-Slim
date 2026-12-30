@@ -73,7 +73,7 @@ def main() -> None:
         raise SystemExit("Run this on Linux.")
     version = release.app_version()
     for name in ("unkraken", "texpack"):
-        (ROOT / "tools" / f"lib{name}.so").write_bytes(cargo_build(ROOT / name, f"lib{name}.so"))
+        (ROOT / "tools" / f"lib{name}.so").write_bytes(cargo_build(ROOT / "rust" / name, f"lib{name}.so"))
     b = Bundle()
     b.add("FG-Slim", cargo_build(GUI, "fg-slim-gui"))
     pack = Bundle()
@@ -82,7 +82,7 @@ def main() -> None:
     b.files.update(release.only_for("linux", pack.files))
     add_python(b)
     release.check_imports(b, PYTHON)
-    b.add("licenses/rust-packages.txt", release.rust_licenses(GUI, ROOT / "texpack").encode())
+    b.add("licenses/rust-packages.txt", release.rust_licenses(GUI, ROOT / "rust" / "texpack").encode())
     b.add("READ ME.txt", READ_ME.format(version=version).encode())
     # File managers don't show what is listed here, so only what matters to people is left.
     shown = {"FG-Slim", "READ ME.txt"}

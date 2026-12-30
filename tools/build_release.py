@@ -6,7 +6,7 @@ For new game scripts only: python tools/build_release.py --scripts-only
 The app for Linux is made first, on Linux, with tools/build_linux.py. When it is in dist, the
 signed list has it too.
 The Windows installer needs Inno Setup 6 (jrsoftware.org).
-Raise the version in gui-rs/Cargo.toml (app) or fg_slim/__init__.py (scripts) first.
+Raise the version in rust/gui/Cargo.toml (app) or fg_slim/__init__.py (scripts) first.
 
 Python and its packages are taken from the Python that runs this script. The zip is not
 made if a personal path (this PC's user folder or project folder) turns up in any file.
@@ -39,7 +39,7 @@ from fg_slim.core import updates  # noqa: E402
 PRIVATE_KEY = Path.home() / ".fg-slim" / "update-key.pem"
 # The oldest app that can use the current game scripts. Raise it when the two change together.
 NEEDS_APP = "0.1.2"
-GUI = ROOT / "gui-rs"
+GUI = ROOT / "rust" / "gui"
 WINDOWS = sys.platform == "win32"
 TARGET = "x86_64-pc-windows-msvc" if WINDOWS else "x86_64-unknown-linux-gnu"
 PACKAGES = ("numpy", "pillow", "pycryptodome", "texture2ddecoder")
@@ -155,18 +155,18 @@ def build_app() -> bytes:
 
 
 def build_unkraken() -> bytes:
-    """Its source is in the unkraken folder; tools/unkraken.dll is what the scripts use."""
-    return cargo_build(ROOT / "unkraken", "unkraken.dll")
+    """Its source is in the rust/unkraken folder; tools/unkraken.dll is what the scripts use."""
+    return cargo_build(ROOT / "rust" / "unkraken", "unkraken.dll")
 
 
 def scripts() -> Iterator[Tuple[str, bytes]]:
     """What git knows about or would add, so ignored files never get in."""
     listed = run("git", "ls-files", "-co", "--exclude-standard", "-z", "--",
-                 "main.py", "fg_slim", "stub", "tools/texconv.exe", "tools/unkraken.dll", "tools/*.so",
-                 "THIRD-PARTY.md", "LICENSE", cwd=ROOT)
+                 "main.py", "fg_slim", "tools/texconv.exe", "tools/unkraken.dll", "tools/*.so",
+                 "docs/THIRD-PARTY.md", "LICENSE", cwd=ROOT)
     for name in sorted(filter(None, listed.split("\0"))):
         if (ROOT / name).is_file():
-            yield name, (ROOT / name).read_bytes()
+            yield name.removeprefix("docs/"), (ROOT / name).read_bytes()
 
 
 def only_for(system: str, files: Dict[str, bytes]) -> Dict[str, bytes]:

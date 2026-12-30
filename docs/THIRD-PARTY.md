@@ -2,7 +2,7 @@
 
 ## unkraken (reads data packed with Oodle Kraken, Mermaid and Leviathan)
 
-Source: the `unkraken` folder of https://github.com/navewave/FG-Slim
+Source: the `rust/unkraken` folder of https://github.com/navewave/FG-Slim
 
 Based on oozextract 0.5.4 (https://github.com/lvlvllvlvllvlvl/oozextract), a Rust version of zao's fork (https://github.com/zao/ooz) of ooz (https://github.com/powzix/ooz), Copyright (C) 2016, Powzix. Used under the GNU General Public License, version 3 or later; see LICENSE.
 
@@ -24,11 +24,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## tools/libtexpack.so (ISPC Texture Compressor)
 
-Source: the `texpack` folder of https://github.com/navewave/FG-Slim, built with intel_tex_2 (https://github.com/Traverse-Research/intel-tex-rs-2) around https://github.com/GameTechDev/ISPCTextureCompressor
+Source: the `rust/texpack` folder of https://github.com/navewave/FG-Slim, built with intel_tex_2 (https://github.com/Traverse-Research/intel-tex-rs-2) around https://github.com/GameTechDev/ISPCTextureCompressor
 
 Copyright 2016 Intel Corporation. Used under the MIT License, with the same terms as above.
 
-## stub/libzstd.dll and stub/libzstd.so (Zstandard)
+## fg_slim/stub/libzstd.dll and fg_slim/stub/libzstd.so (Zstandard)
 
 https://github.com/facebook/zstd
 
@@ -46,7 +46,7 @@ Redistribution and use in source and binary forms, with or without modification,
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## Source Sans 3 (gui-rs/assets/fonts)
+## Source Sans 3 (rust/gui/assets/fonts)
 
 https://github.com/adobe-fonts/source-sans
 

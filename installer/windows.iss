@@ -21,6 +21,9 @@ WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
 CloseApplications=yes
+; FG-Slim would inherit this when opened from the last page, and Windows would then block the
+; links to safety copies on another drive (error 448).
+RedirectionGuard=no
 RestartApplications=no
 OutputDir={#Out}
 OutputBaseFilename=FG-Slim-Windows-Installer
