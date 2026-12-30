@@ -1,4 +1,7 @@
-"""The command line of FG-Slim. The app runs this for everything it does with a game."""
+"""The command line of FG-Slim. The app runs this for everything it does with a game.
+
+For all commands: python main.py --help
+"""
 
 from __future__ import annotations
 
