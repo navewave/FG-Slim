@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from fg_slim.core import history, scan_cache, sparse
 from fg_slim.core.base import BACKUP_DIR, GameModule, PakBakMixin
