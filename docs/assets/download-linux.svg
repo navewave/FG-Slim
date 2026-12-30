@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="242" height="48" viewBox="0 0 242 48">
+<title>Download for Steam Deck and Linux</title>
+<rect x="1" y="1" width="240" height="46" rx="8" fill="#2f77b8"/>
+<path d="M27 15v13m-6-6 6 6 6-6M20 33h14" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="48" y="30" font-family="'Segoe UI', -apple-system, 'Noto Sans', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#fff" textLength="174" lengthAdjust="spacingAndGlyphs">Steam Deck and Linux</text>
+</svg>
